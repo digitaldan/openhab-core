@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArraySet;
@@ -35,6 +36,8 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -48,11 +51,14 @@ import org.openhab.core.automation.Rule.TemplateState;
 import org.openhab.core.automation.RuleExecution;
 import org.openhab.core.automation.RuleManager;
 import org.openhab.core.automation.RuleRegistry;
+import org.openhab.core.automation.RuleRunResult;
+import org.openhab.core.automation.RuleRunResult.Outcome;
 import org.openhab.core.automation.RuleStatus;
 import org.openhab.core.automation.RuleStatusDetail;
 import org.openhab.core.automation.RuleStatusInfo;
 import org.openhab.core.automation.Trigger;
 import org.openhab.core.automation.events.RuleStatusInfoEvent;
+import org.openhab.core.automation.handler.ActionFailedException;
 import org.openhab.core.automation.handler.ActionHandler;
 import org.openhab.core.automation.handler.ConditionHandler;
 import org.openhab.core.automation.handler.ModuleHandler;
@@ -275,6 +281,12 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
         public Future<Map<String, @Nullable Object>> runAsync(String ruleUID, boolean considerConditions,
                 @Nullable Map<String, @Nullable Object> context) {
             return RuleEngineImpl.this.runAsync(ruleUID, considerConditions, context);
+        }
+
+        @Override
+        public Future<RuleRunResult> runAsyncWithResult(String ruleUID, boolean considerConditions,
+                @Nullable Map<String, @Nullable Object> context) {
+            return RuleEngineImpl.this.runAsyncWithResult(ruleUID, considerConditions, context);
         }
     };
 
@@ -1179,7 +1191,7 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
             return Map.of();
         }
 
-        Future<Map<String, @Nullable Object>> future;
+        Future<RuleRunResult> future;
         try {
             future = thCallback.getScheduler().submit(new RunRuleCallable(rule, considerConditions, context));
         } catch (RejectedExecutionException e) {
@@ -1188,7 +1200,7 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
             return Map.of();
         }
         try {
-            return future.get();
+            return future.get().context();
         } catch (InterruptedException e) {
             logger.warn("Interrupted while waiting for rule '{}' to execute, attempting to cancel execution", ruleUID);
             future.cancel(true);
@@ -1212,10 +1224,29 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
     @Override
     public Future<Map<String, @Nullable Object>> runAsync(String ruleUID, boolean considerConditions,
             @Nullable Map<String, @Nullable Object> context) {
+        return submitRun(ruleUID, considerConditions, context, RuleRunResult::context,
+                CompletableFuture::completeExceptionally);
+    }
+
+    @Override
+    public Future<RuleRunResult> runAsyncWithResult(String ruleUID, boolean considerConditions,
+            @Nullable Map<String, @Nullable Object> context) {
+        return submitRun(ruleUID, considerConditions, context, Function.identity(),
+                (run, reason) -> run.complete(new RuleRunResult(Outcome.NOT_RUN, Map.of(), null)));
+    }
+
+    /**
+     * @param notRun completes the returned future when the rule can't be run or is stopped before the run starts
+     */
+    private <T> Future<T> submitRun(String ruleUID, boolean considerConditions,
+            @Nullable Map<String, @Nullable Object> context, Function<RuleRunResult, T> resultMapper,
+            BiConsumer<CompletableFuture<T>, RuntimeException> notRun) {
+        CompletableFuture<T> result = new CompletableFuture<>();
         final WrappedRule rule = getManagedRule(ruleUID);
         if (rule == null) {
             logger.warn("Failed to execute rule '{}': Invalid rule UID", ruleUID);
-            return CompletableFuture.failedFuture(new IllegalArgumentException("Invalid rule UID: " + ruleUID));
+            notRun.accept(result, new IllegalArgumentException("Invalid rule UID: " + ruleUID));
+            return result;
         }
 
         TriggerHandlerCallbackImpl thCallback;
@@ -1229,19 +1260,21 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
             }
             logger.error("Failed to execute rule '{}' with status '{}': could not acquire rule thread", ruleUID,
                     ruleStatus == null ? "UNKNOWN" : ruleStatus.name());
-            return CompletableFuture.failedFuture(new IllegalStateException(
+            notRun.accept(result, new IllegalStateException(
                     "Could not acquire rule thread for rule '" + ruleUID + "' for rule execution"));
+            return result;
         }
 
-        Future<Map<String, @Nullable Object>> future;
+        RunRuleCallable callable = new RunRuleCallable(rule, considerConditions, context);
         try {
-            future = thCallback.getScheduler().submit(new RunRuleCallable(rule, considerConditions, context));
+            thCallback.submitRun(result, () -> resultMapper.apply(callable.call()), () -> notRun.accept(result,
+                    new CancellationException("Rule '" + ruleUID + "' was stopped before the run started")));
         } catch (RejectedExecutionException e) {
             logger.warn("Failed to execute rule '{}' because the rule executor rejected execution: {}", ruleUID,
                     e.getMessage());
-            return CompletableFuture.failedFuture(e);
+            notRun.accept(result, e);
         }
-        return future;
+        return result;
     }
 
     /**
@@ -1407,18 +1440,20 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
      * This method evaluates actions of the {@link Rule} and set their {@link Output}s when they exist.
      *
      * @param rule executed rule.
+     * @return the error of the first failed action, or {@code null} if none failed
      */
-    private void executeActions(WrappedRule rule, boolean stopOnFirstFail) {
+    private @Nullable Throwable executeActions(WrappedRule rule, boolean stopOnFirstFail) {
         final String ruleUID = rule.getUID();
         final Collection<WrappedAction> actions = rule.getActions();
         if (actions.isEmpty()) {
-            return;
+            return null;
         }
+        Throwable firstError = null;
         RuleStatus ruleStatus;
         for (WrappedAction wrappedAction : actions) {
             ruleStatus = getRuleStatus(ruleUID);
             if (ruleStatus != RuleStatus.RUNNING) {
-                return;
+                return firstError;
             }
             final Action action = wrappedAction.unwrap();
             ActionHandler aHandler = wrappedAction.getModuleHandler();
@@ -1430,6 +1465,12 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
                         context = getContext(ruleUID, null);
                         updateContext(ruleUID, action.getId(), outputs);
                     }
+                } catch (ActionFailedException e) {
+                    // The handler has logged it
+                    logger.debug("Action {}-{} failed: {}", ruleUID, action.getId(), e.getMessage());
+                    if (firstError == null) {
+                        firstError = e;
+                    }
                 } catch (Throwable t) {
                     String errMessage = "Failed to execute action '" + action.getId() + "' of rule '" + ruleUID + "': "
                             + t.getMessage();
@@ -1438,10 +1479,14 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
                         throw new RuntimeException(errMessage, t);
                     } else {
                         logger.warn(errMessage, t);
+                        if (firstError == null) {
+                            firstError = t;
+                        }
                     }
                 }
             }
         }
+        return firstError;
     }
 
     /**
@@ -1798,7 +1843,7 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
         return new RuleExecutionSimulator(this.ruleRegistry, this).simulateRuleExecutions(from, until);
     }
 
-    private class RunRuleCallable implements Callable<Map<String, @Nullable Object>> {
+    private class RunRuleCallable implements Callable<RuleRunResult> {
 
         private final WrappedRule rule;
         private final boolean considerConditions;
@@ -1812,14 +1857,13 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
         }
 
         @Override
-        public Map<String, @Nullable Object> call() throws Exception {
+        public RuleRunResult call() throws Exception {
             String ruleUID = rule.getUID();
-            Map<String, @Nullable Object> returnContext = new HashMap<>();
             synchronized (RuleEngineImpl.this) {
                 final RuleStatus ruleStatus = getRuleStatus(ruleUID);
                 if (ruleStatus != null && ruleStatus != RuleStatus.IDLE) {
                     logger.error("Failed to execute rule '{}' with status '{}'", ruleUID, ruleStatus.name());
-                    return Map.of();
+                    return new RuleRunResult(Outcome.NOT_RUN, Map.of(), null);
                 }
                 // change state to RUNNING
                 setStatus(ruleUID, new RuleStatusInfo(RuleStatus.RUNNING));
@@ -1831,13 +1875,17 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
                 if (context != null && !context.isEmpty()) {
                     getContext(ruleUID, null).putAll(context);
                 }
+                Outcome outcome = Outcome.CONDITIONS_NOT_MET;
+                Throwable error = null;
                 if (!considerConditions || calculateConditions(rule)) {
-                    executeActions(rule, false);
+                    error = executeActions(rule, false);
+                    outcome = error == null ? Outcome.COMPLETED : Outcome.FAILED;
                 }
                 logger.debug("The rule '{}' was executed.", ruleUID);
-                returnContext.putAll(getContext(ruleUID, null));
+                return new RuleRunResult(outcome, new HashMap<>(getContext(ruleUID, null)), error);
             } catch (Throwable t) {
                 logger.error("Failed to execute rule '{}': ", ruleUID, t);
+                return new RuleRunResult(Outcome.FAILED, Map.of(), t);
             } finally {
                 // change state to IDLE only if the rule has not been DISABLED.
                 long duration = (System.nanoTime() - startTime) / 1_000_000;
@@ -1847,7 +1895,6 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
                     }
                 }
             }
-            return returnContext;
         }
     }
 }

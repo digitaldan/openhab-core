@@ -23,6 +23,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.automation.ModuleHandlerCallback;
+import org.openhab.core.automation.RuleRunResult;
 import org.openhab.core.automation.RuleStatus;
 import org.openhab.core.automation.RuleStatusInfo;
 import org.openhab.core.automation.Trigger;
@@ -185,5 +186,11 @@ public class CompositeTriggerHandler
     public Future<Map<String, @Nullable Object>> runAsync(String ruleUID, boolean considerConditions,
             @Nullable Map<String, @Nullable Object> context) {
         return callback.runAsync(ruleUID, considerConditions, context);
+    }
+
+    @Override
+    public Future<RuleRunResult> runAsyncWithResult(String ruleUID, boolean considerConditions,
+            @Nullable Map<String, @Nullable Object> context) {
+        return callback.runAsyncWithResult(ruleUID, considerConditions, context);
     }
 }

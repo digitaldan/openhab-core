@@ -246,12 +246,27 @@ public abstract class AbstractScriptModuleHandler<T extends Module> extends Base
     }
 
     /**
-     * Evaluates the script with the given script engine.
+     * Evaluates the script with the given script engine and logs a failure.
+     *
+     * @param engine the script engine that is used
+     * @return the value returned from the execution of the script, or {@code null} if it failed
+     */
+    protected @Nullable Object eval(ScriptEngine engine) {
+        try {
+            return evalOrThrow(engine);
+        } catch (ScriptException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Evaluates the script with the given script engine and logs a failure.
      *
      * @param engine the script engine that is used
      * @return the value returned from the execution of the script
+     * @throws ScriptException if the script fails
      */
-    protected @Nullable Object eval(ScriptEngine engine) {
+    protected @Nullable Object evalOrThrow(ScriptEngine engine) throws ScriptException {
         if (script.isEmpty()) {
             return null;
         }
@@ -265,8 +280,8 @@ public abstract class AbstractScriptModuleHandler<T extends Module> extends Base
         } catch (ScriptException e) {
             logger.error("Script execution of rule with UID '{}' failed: {}", ruleUID, e.getMessage(),
                     logger.isDebugEnabled() ? e : null);
+            throw e;
         }
-        return null;
     }
 
     @Override
