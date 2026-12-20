@@ -1,0 +1,567 @@
+/*
+ * Copyright (c) 2010-2026 Contributors to the openHAB project
+ *
+ * See the NOTICE file(s) distributed with this work for additional
+ * information.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0
+ *
+ * SPDX-License-Identifier: EPL-2.0
+ */
+package org.openhab.core.voice.internal.text.interpreter.llm;
+
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.*;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.openhab.core.auth.Role;
+import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolContext;
+import org.openhab.core.tool.ToolEffect;
+import org.openhab.core.tool.ToolExecutor;
+import org.openhab.core.tool.ToolExecutor.Outcome;
+import org.openhab.core.tool.ToolExecutor.Outcome.Status;
+import org.openhab.core.tool.ToolInput;
+import org.openhab.core.tool.ToolInputType;
+import org.openhab.core.tool.ToolPermissions;
+import org.openhab.core.tool.ToolSchemas;
+import org.openhab.core.tool.ToolSource;
+import org.openhab.core.voice.text.InterpretationException;
+import org.openhab.core.voice.text.InterpreterContext;
+import org.openhab.core.voice.text.UnrecoverableInterpretationException;
+import org.openhab.core.voice.text.conversation.Conversation;
+import org.openhab.core.voice.text.conversation.ConversationException;
+import org.openhab.core.voice.text.conversation.ConversationRole;
+import org.openhab.core.voice.text.conversation.ToolCall;
+import org.openhab.core.voice.text.interpreter.llm.ChatModel;
+import org.openhab.core.voice.text.interpreter.llm.ChatModelException;
+import org.openhab.core.voice.text.interpreter.llm.ModelMessage;
+import org.openhab.core.voice.text.interpreter.llm.ModelReply;
+import org.openhab.core.voice.text.interpreter.llm.ModelRequest;
+import org.openhab.core.voice.text.interpreter.llm.ModelTool;
+import org.openhab.core.voice.text.interpreter.llm.ModelToolCall;
+
+/**
+ * Tests for {@link ToolLoopImpl}.
+ *
+ * @author Dan Cunningham - Initial contribution
+ */
+@NonNullByDefault
+public class ToolLoopImplTest {
+
+    private static final ToolCaller CALLER = ToolCaller.anonymous(ToolSource.MODEL, "kitchen-mic");
+    private static final List<ToolInput> LIGHT_INPUTS = List.of(new ToolInput("level", ToolInputType.NUMBER, "", true));
+
+    private final ToolExecutor executor = mock(ToolExecutor.class);
+    private final ToolPermissions permissions = mock(ToolPermissions.class);
+    private final MutableClock clock = new MutableClock();
+    private final ToolLoopImpl loop = new ToolLoopImpl(executor, permissions, clock);
+    private final ScriptedModel model = new ScriptedModel();
+    private final Tool light = tool("light", LIGHT_INPUTS, ToolEffect.CHANGE);
+    private final List<Tool> tools = List.of(light, tool("unlock", List.of(), ToolEffect.RISKY));
+
+    private Conversation conversation = new Conversation("conv");
+
+    @BeforeEach
+    public void setUp() {
+        when(permissions.check(any(), any())).thenReturn(ToolPermissions.Decision.ALLOW);
+        when(executor.call(eq("light"), any(), any(), anyBoolean())).thenReturn(new Outcome(Status.DONE, "ok"));
+        when(executor.call(eq("unlock"), any(), any(), eq(false)))
+                .thenReturn(new Outcome(Status.NEEDS_CONFIRMATION, "Unlock"));
+        when(executor.call(eq("unlock"), any(), any(), eq(true))).thenReturn(new Outcome(Status.DONE, "unlocked"));
+    }
+
+    @Test
+    public void plainAnswerIsRecordedAndReturned() throws Exception {
+        model.reply(new ModelReply("Hello", List.of(), "The user says hi."));
+
+        assertThat(run("hi"), is("Hello"));
+
+        assertThat(roles(), is(List.of(ConversationRole.USER, ConversationRole.THINKING, ConversationRole.OPENHAB)));
+        assertThat(contents(), is(List.of("hi", "The user says hi.", "Hello")));
+        ModelRequest request = model.requests.getFirst();
+        assertThat(request.systemPrompt(), is("prompt"));
+        assertThat(request.messages(), is(List.of(new ModelMessage.User("hi"))));
+        assertThat(request.locale(), is(Locale.ENGLISH));
+        assertThat(request.tools(),
+                hasItem(new ModelTool("light", "light tool", ToolSchemas.toJsonSchema(LIGHT_INPUTS))));
+        verifyNoInteractions(executor);
+    }
+
+    @Test
+    public void toolCallIsMadeAndItsResultSentBack() throws Exception {
+        ModelToolCall call = new ModelToolCall("c1", "light", Map.of("level", 50), "signature");
+        model.reply(new ModelReply(null, List.of(call), null)).reply(new ModelReply("Done", List.of(), null));
+
+        assertThat(run("turn on the light"), is("Done"));
+
+        verify(executor).call("light", Map.of("level", 50),
+                new ToolContext(CALLER, Locale.ENGLISH, "Kitchen", "conv", null), false);
+        assertThat(roles(), is(List.of(ConversationRole.USER, ConversationRole.TOOL_CALL, ConversationRole.TOOL_RETURN,
+                ConversationRole.OPENHAB)));
+        assertThat(contents().get(1), is(new ToolCall("light", Map.of("level", 50)).toJson()));
+        assertThat(contents().get(2), is("ok"));
+        assertThat(model.requests.get(1).messages(), is(List.of(new ModelMessage.User("turn on the light"),
+                new ModelMessage.ToolCalls(List.of(call)), new ModelMessage.ToolResult("c1", "light", "ok"))));
+    }
+
+    @Test
+    public void unknownToolNameIsReportedToTheModel() throws Exception {
+        model.reply(new ModelReply(null, List.of(new ModelToolCall("c1", "missing", Map.of(), null)), null))
+                .reply(new ModelReply("Sorry", List.of(), null));
+
+        assertThat(run("do something"), is("Sorry"));
+
+        assertThat(model.requests.get(1).messages().getLast(),
+                is(new ModelMessage.ToolResult("c1", "missing", "There is no tool 'missing'.")));
+        assertThat(roles(), is(List.of(ConversationRole.USER, ConversationRole.OPENHAB)));
+        verifyNoInteractions(executor);
+    }
+
+    @Test
+    public void failedResultIsSentBackToTheModel() throws Exception {
+        when(executor.call(eq("light"), any(), any(), anyBoolean()))
+                .thenReturn(new Outcome(Status.FAILED, "Input 'level' must be a number."));
+        model.reply(new ModelReply(null, List.of(new ModelToolCall("c1", "light", Map.of("level", "x"), null)), null))
+                .reply(new ModelReply("I could not do that.", List.of(), null));
+
+        assertThat(run("turn on the light"), is("I could not do that."));
+
+        assertThat(model.requests.get(1).messages().getLast(),
+                is(new ModelMessage.ToolResult("c1", "light", "Input 'level' must be a number.")));
+        assertThat(contents().get(2), is("Input 'level' must be a number."));
+    }
+
+    @Test
+    public void stoppedResultEndsTheConversation() {
+        when(executor.call(eq("light"), any(), any(), anyBoolean()))
+                .thenReturn(new Outcome(Status.STOPPED, "Access denied."));
+        model.reply(new ModelReply(null, List.of(new ModelToolCall("c1", "light", Map.of("level", 50), null)), null));
+
+        UnrecoverableInterpretationException e = assertThrows(UnrecoverableInterpretationException.class,
+                () -> run("turn on the light"));
+
+        assertThat(e.getMessage(), is("Access denied."));
+        assertThat(model.requests, hasSize(1));
+        assertThat(roles().getLast(), is(ConversationRole.TOOL_RETURN));
+    }
+
+    @Test
+    public void confirmedCallIsMadeWhenTheUserSaysYes() throws Exception {
+        model.reply(unlock("c1", Map.of("door", "front")));
+
+        assertThat(run("unlock the front door"), is("Should I run Unlock (door: front)?"));
+        assertThat(roles(), is(List.of(ConversationRole.USER, ConversationRole.TOOL_CALL, ConversationRole.TOOL_RETURN,
+                ConversationRole.OPENHAB)));
+        verify(executor, never()).call(eq("unlock"), any(), any(), eq(true));
+
+        model.reply(new ModelReply("The door is unlocked.", List.of(), null));
+
+        assertThat(run("Yes!"), is("The door is unlocked."));
+        verify(executor).call("unlock", Map.of("door", "front"),
+                new ToolContext(CALLER, Locale.ENGLISH, "Kitchen", "conv", null), true);
+        assertThat(roles().subList(4, 8), is(List.of(ConversationRole.USER, ConversationRole.TOOL_CALL,
+                ConversationRole.TOOL_RETURN, ConversationRole.OPENHAB)));
+        assertThat(contents().get(5), is(new ToolCall("unlock", Map.of("door", "front")).toJson()));
+        assertThat(contents().get(6), is("unlocked"));
+        ModelToolCall confirmed = new ModelToolCall("history-5", "unlock", Map.of("door", "front"), null);
+        List<ModelMessage> sent = model.requests.get(1).messages();
+        assertThat(sent.subList(sent.size() - 3, sent.size()),
+                is(List.of(new ModelMessage.User("Yes!"), new ModelMessage.ToolCalls(List.of(confirmed)),
+                        new ModelMessage.ToolResult("history-5", "unlock", "unlocked"))));
+    }
+
+    @Test
+    public void questionWithoutInputsNamesTheTool() throws Exception {
+        model.reply(unlock("c1", Map.of()));
+
+        assertThat(run("unlock the door"), is("Should I run Unlock?"));
+    }
+
+    @Test
+    public void anotherDialogCannotConfirm() throws Exception {
+        model.reply(unlock("c1", Map.of("door", "front")));
+        run("unlock the front door");
+
+        model.reply(new ModelReply("Yes to what?", List.of(), null));
+        run("yes", ToolCaller.anonymous(ToolSource.MODEL, "bedroom-mic"));
+
+        model.reply(new ModelReply("Yes to what?", List.of(), null));
+        run("yes");
+        verify(executor, never()).call(eq("unlock"), any(), any(), eq(true));
+    }
+
+    @Test
+    public void anotherUserCannotConfirm() throws Exception {
+        ToolCaller dan = new ToolCaller(ToolSource.MODEL, "dan", Set.of(Role.USER), null);
+        model.reply(unlock("c1", Map.of("door", "front")));
+        run("unlock the front door", dan);
+
+        model.reply(new ModelReply("Yes to what?", List.of(), null));
+        run("yes", new ToolCaller(ToolSource.MODEL, "eve", Set.of(Role.USER), null));
+
+        verify(executor, never()).call(eq("unlock"), any(), any(), eq(true));
+    }
+
+    @Test
+    public void confirmationIsDroppedByAnyOtherReply() throws Exception {
+        model.reply(unlock("c1", Map.of("door", "front")));
+        run("unlock the front door");
+
+        model.reply(new ModelReply("OK, I won't.", List.of(), null));
+        run("no");
+
+        model.reply(new ModelReply("Yes to what?", List.of(), null));
+        run("yes");
+        verify(executor, never()).call(eq("unlock"), any(), any(), eq(true));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "yes, but the back door", "unlock the front door", "" })
+    public void onlyAYesConfirms(String reply) throws Exception {
+        model.reply(unlock("c1", Map.of("door", "front")));
+        run("unlock the front door");
+
+        model.reply(new ModelReply("OK", List.of(), null));
+        run(reply);
+
+        verify(executor, never()).call(eq("unlock"), any(), any(), eq(true));
+    }
+
+    @Test
+    public void repeatedRequestDoesNotConfirm() throws Exception {
+        model.reply(unlock("c1", Map.of("door", "front")));
+        run("unlock the front door");
+
+        model.reply(unlock("c2", Map.of("door", "front")));
+        assertThat(run("unlock the front door"), is("Should I run Unlock (door: front)?"));
+
+        verify(executor, never()).call(eq("unlock"), any(), any(), eq(true));
+    }
+
+    @Test
+    public void rewindingTheConversationInvalidatesTheConfirmation() throws Exception {
+        model.reply(unlock("c1", Map.of("door", "front")));
+        run("unlock the front door");
+
+        conversation.removeSinceMessage(1);
+        model.reply(new ModelReply("Yes to what?", List.of(), null));
+        run("yes");
+
+        verify(executor, never()).call(eq("unlock"), any(), any(), eq(true));
+    }
+
+    @Test
+    public void confirmationMustDirectlyFollowTheQuestion() throws Exception {
+        model.reply(unlock("c1", Map.of("door", "front")));
+        run("unlock the front door");
+
+        conversation.addMessage(ConversationRole.USER, "hmm");
+        model.reply(new ModelReply("OK", List.of(), null));
+        run("yes");
+
+        verify(executor, never()).call(eq("unlock"), any(), any(), eq(true));
+    }
+
+    @Test
+    public void confirmationExpires() throws Exception {
+        model.reply(unlock("c1", Map.of("door", "front")));
+        run("unlock the front door");
+
+        clock.advance(ToolLoopImpl.CONFIRMATION_TIMEOUT);
+        model.reply(new ModelReply("Yes to what?", List.of(), null));
+        run("yes");
+        verify(executor, never()).call(eq("unlock"), any(), any(), eq(true));
+    }
+
+    @Test
+    public void confirmationIsNotSharedBetweenUnsavedConversations() throws Exception {
+        conversation = new Conversation("");
+        model.reply(unlock("c1", Map.of("door", "front")));
+        run("unlock the front door");
+
+        conversation = new Conversation("");
+        model.reply(new ModelReply("Yes to what?", List.of(), null));
+        run("yes");
+        verify(executor, never()).call(eq("unlock"), any(), any(), eq(true));
+    }
+
+    @Test
+    public void modelFailureAfterAConfirmedCallIsUnrecoverable() throws Exception {
+        model.reply(unlock("c1", Map.of("door", "front")));
+        run("unlock the front door");
+
+        model.fail(new ChatModelException("The model is not reachable."));
+        assertThrows(UnrecoverableInterpretationException.class, () -> run("yes"));
+
+        verify(executor).call(eq("unlock"), any(), any(), eq(true));
+        assertThat(roles().getLast(), is(ConversationRole.TOOL_RETURN));
+    }
+
+    @Test
+    public void callerIsAlwaysAModelCaller() throws Exception {
+        ToolCaller mcp = new ToolCaller(ToolSource.MCP, "dan", Set.of(Role.ADMIN), "client");
+        ToolCaller asModel = new ToolCaller(ToolSource.MODEL, "dan", Set.of(Role.ADMIN), "client");
+        model.reply(unlock("c1", Map.of()));
+
+        run("unlock the door", mcp);
+
+        verify(permissions, atLeastOnce()).check(any(), eq(asModel));
+        verify(permissions, never()).check(any(), eq(mcp));
+        verify(executor).call(eq("unlock"), any(),
+                eq(new ToolContext(asModel, Locale.ENGLISH, "Kitchen", "conv", null)), eq(false));
+    }
+
+    @Test
+    public void textSentWithToolCallsIsKept() throws Exception {
+        ModelToolCall call = new ModelToolCall("c1", "light", Map.of("level", 50), null);
+        model.reply(new ModelReply("Let me turn it on.", List.of(call), null))
+                .reply(new ModelReply("Done", List.of(), null));
+
+        assertThat(run("turn on the light"), is("Done"));
+
+        assertThat(roles(), is(List.of(ConversationRole.USER, ConversationRole.OPENHAB, ConversationRole.TOOL_CALL,
+                ConversationRole.TOOL_RETURN, ConversationRole.OPENHAB)));
+        assertThat(contents().get(1), is("Let me turn it on."));
+        assertThat(model.requests.get(1).messages(),
+                is(List.of(new ModelMessage.User("turn on the light"), new ModelMessage.Assistant("Let me turn it on."),
+                        new ModelMessage.ToolCalls(List.of(call)), new ModelMessage.ToolResult("c1", "light", "ok"))));
+    }
+
+    @Test
+    public void textSentWithToolCallsInTheLastRoundIsTheAnswer() throws Exception {
+        model.reply(new ModelReply(null, List.of(new ModelToolCall("c1", "light", Map.of("level", 50), null)), null))
+                .reply(new ModelReply("The light is on.",
+                        List.of(new ModelToolCall("c2", "light", Map.of("level", 60), null)), null));
+
+        assertThat(run("turn on the light", 2), is("The light is on."));
+
+        verify(executor, never()).call(eq("light"), eq(Map.of("level", 60)), any(), anyBoolean());
+        assertThat(roles().getLast(), is(ConversationRole.OPENHAB));
+    }
+
+    @Test
+    public void runningOutOfRoundsThrowsWithoutMakingTheLastCalls() {
+        when(light.getEffect()).thenReturn(ToolEffect.READ);
+        model.reply(new ModelReply(null, List.of(new ModelToolCall("c1", "light", Map.of("level", 50), null)), null))
+                .reply(new ModelReply(null, List.of(new ModelToolCall("c2", "light", Map.of("level", 60), null)),
+                        null));
+
+        InterpretationException e = assertThrows(InterpretationException.class, () -> run("turn on the light", 2));
+
+        assertThat(e, is(not(instanceOf(UnrecoverableInterpretationException.class))));
+        assertThat(model.requests, hasSize(2));
+        verify(executor).call(eq("light"), eq(Map.of("level", 50)), any(), anyBoolean());
+        verify(executor, never()).call(eq("light"), eq(Map.of("level", 60)), any(), anyBoolean());
+    }
+
+    @Test
+    public void runningOutOfRoundsAfterAChangeIsUnrecoverable() {
+        model.reply(new ModelReply(null, List.of(new ModelToolCall("c1", "light", Map.of("level", 50), null)), null))
+                .reply(new ModelReply(null, List.of(new ModelToolCall("c2", "light", Map.of("level", 60), null)),
+                        null));
+
+        assertThrows(UnrecoverableInterpretationException.class, () -> run("turn on the light", 2));
+        assertThat(roles().getLast(), is(ConversationRole.TOOL_RETURN));
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "CHANGE,DONE,true", "CHANGE,TIMED_OUT,true", "RISKY,DONE,true", "READ,DONE,false",
+            "CHANGE,FAILED,false", "CHANGE,INVALID_INPUT,false" })
+    public void modelFailureAfterAToolCallIsUnrecoverableIfTheToolChangedSomething(ToolEffect effect, Status status,
+            boolean unrecoverable) {
+        when(light.getEffect()).thenReturn(effect);
+        when(executor.call(eq("light"), any(), any(), anyBoolean())).thenReturn(new Outcome(status, "result"));
+        model.reply(new ModelReply(null, List.of(new ModelToolCall("c1", "light", Map.of("level", 50), null)), null))
+                .fail(new ChatModelException("The model is not reachable."));
+
+        InterpretationException e = assertThrows(InterpretationException.class, () -> run("turn on the light"));
+
+        assertThat(e instanceof UnrecoverableInterpretationException, is(unrecoverable));
+        assertThat(roles(),
+                is(List.of(ConversationRole.USER, ConversationRole.TOOL_CALL, ConversationRole.TOOL_RETURN)));
+    }
+
+    @Test
+    public void modelExceptionThrowsRecoverableException() {
+        ChatModelException failure = new ChatModelException("The model is not reachable.");
+        model.fail(failure);
+
+        InterpretationException e = assertThrows(InterpretationException.class, () -> run("hi"));
+
+        assertThat(e, is(not(instanceOf(UnrecoverableInterpretationException.class))));
+        assertThat(e.getCause(), is(failure));
+        assertThat(roles(), is(List.of(ConversationRole.USER)));
+    }
+
+    @Test
+    public void historyIsReplayedWithPairedStableIds() throws Exception {
+        conversation.addMessage(ConversationRole.USER, "turn on the light");
+        conversation.addMessage(ConversationRole.THINKING, "I should use the light tool.");
+        conversation.addMessage(ConversationRole.TOOL_CALL, new ToolCall("light", Map.of("level", "50")).toJson());
+        conversation.addMessage(ConversationRole.TOOL_RETURN, "ok");
+        conversation.addMessage(ConversationRole.OPENHAB, "Done");
+        model.reply(new ModelReply("It is on.", List.of(), null)).reply(new ModelReply("Yes.", List.of(), null));
+
+        run("is it on?");
+        run("are you sure?");
+
+        ModelToolCall call = new ModelToolCall("history-2", "light", Map.of("level", "50"), null);
+        List<ModelMessage> history = List.of(new ModelMessage.User("turn on the light"),
+                new ModelMessage.ToolCalls(List.of(call)), new ModelMessage.ToolResult("history-2", "light", "ok"),
+                new ModelMessage.Assistant("Done"), new ModelMessage.User("is it on?"));
+        assertThat(model.requests.get(0).messages(), is(history));
+        assertThat(model.requests.get(1).messages().subList(0, history.size()), is(history));
+    }
+
+    @Test
+    public void historySkipsIncompleteAndInvalidToolCalls() throws Exception {
+        Instant now = Instant.now();
+        conversation = new Conversation("conv", now, now,
+                List.of(new Conversation.Message(3, ConversationRole.TOOL_RETURN, "ok"),
+                        new Conversation.Message(4, ConversationRole.OPENHAB, "Done"),
+                        new Conversation.Message(5, ConversationRole.USER, "hi"),
+                        new Conversation.Message(6, ConversationRole.TOOL_CALL, "not json"),
+                        new Conversation.Message(7, ConversationRole.TOOL_RETURN, "ok"),
+                        new Conversation.Message(8, ConversationRole.TOOL_CALL, "{\"tool\":\"light\",\"params\":{}}"),
+                        new Conversation.Message(9, ConversationRole.OPENHAB, "Done")));
+        model.reply(new ModelReply("Hello", List.of(), null));
+
+        run("hello");
+
+        assertThat(model.requests.getFirst().messages(), is(List.of(new ModelMessage.User("hi"),
+                new ModelMessage.Assistant("Done"), new ModelMessage.User("hello"))));
+    }
+
+    @Test
+    public void deniedToolsAreNotOffered() throws Exception {
+        when(permissions.check(argThat(tool -> "unlock".equals(tool.getUID())), any()))
+                .thenReturn(ToolPermissions.Decision.DENY);
+        model.reply(new ModelReply("Hello", List.of(), null));
+
+        run("hi");
+
+        assertThat(model.requests.getFirst().tools().stream().map(ModelTool::name).toList(), is(List.of("light")));
+    }
+
+    private String run(String text) throws InterpretationException {
+        return run(text, 5, CALLER);
+    }
+
+    private String run(String text, int maxRounds) throws InterpretationException {
+        return run(text, maxRounds, CALLER);
+    }
+
+    private String run(String text, ToolCaller caller) throws InterpretationException {
+        return run(text, 5, caller);
+    }
+
+    private String run(String text, int maxRounds, ToolCaller caller) throws InterpretationException {
+        try {
+            conversation.addMessage(ConversationRole.USER, text);
+        } catch (ConversationException e) {
+            throw new IllegalStateException(e);
+        }
+        return loop.run(model, new InterpreterContext(conversation, tools, "Kitchen", "prompt", caller), Locale.ENGLISH,
+                maxRounds);
+    }
+
+    private List<ConversationRole> roles() {
+        return conversation.getMessages().stream().map(Conversation.Message::role).toList();
+    }
+
+    private List<String> contents() {
+        return conversation.getMessages().stream().map(Conversation.Message::content).toList();
+    }
+
+    private static ModelReply unlock(String id, Map<String, @Nullable Object> arguments) {
+        return new ModelReply(null, List.of(new ModelToolCall(id, "unlock", arguments, null)), null);
+    }
+
+    private static Tool tool(String uid, List<ToolInput> inputs, ToolEffect effect) {
+        Tool tool = mock(Tool.class);
+        when(tool.getUID()).thenReturn(uid);
+        when(tool.getDescription(any())).thenReturn(uid + " tool");
+        when(tool.getInputs(any())).thenReturn(inputs);
+        when(tool.getEffect()).thenReturn(effect);
+        return tool;
+    }
+
+    private static class ScriptedModel implements ChatModel {
+
+        private final Deque<Object> script = new ArrayDeque<>();
+        private final List<ModelRequest> requests = new ArrayList<>();
+
+        ScriptedModel reply(ModelReply reply) {
+            script.add(reply);
+            return this;
+        }
+
+        ScriptedModel fail(ChatModelException exception) {
+            script.add(exception);
+            return this;
+        }
+
+        @Override
+        public ModelReply send(ModelRequest request) throws ChatModelException {
+            requests.add(request);
+            Object next = script.poll();
+            if (next instanceof ChatModelException exception) {
+                throw exception;
+            }
+            if (next instanceof ModelReply reply) {
+                return reply;
+            }
+            throw new IllegalStateException("No reply scripted for request " + requests.size());
+        }
+    }
+
+    private static class MutableClock extends Clock {
+
+        private Instant now = Instant.parse("2026-12-20T12:00:00Z");
+
+        void advance(Duration duration) {
+            now = now.plus(duration);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(@Nullable ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
+    }
+}
