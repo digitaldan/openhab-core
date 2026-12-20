@@ -35,4 +35,9 @@ public class UnrecoverableLLMToolException extends LLMToolException {
     public UnrecoverableLLMToolException(String message, Throwable cause) {
         super(message, cause);
     }
+
+    @Override
+    public boolean isUnrecoverable() {
+        return true;
+    }
 }

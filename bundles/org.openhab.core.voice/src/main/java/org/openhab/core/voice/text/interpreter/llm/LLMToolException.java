@@ -15,6 +15,7 @@ package org.openhab.core.voice.text.interpreter.llm;
 import java.io.Serial;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.openhab.core.tool.ToolException;
 
 /**
  * General purpose {@link LLMTool} exception.
@@ -22,7 +23,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
  * @author Miguel Álvarez Díez - Initial contribution
  */
 @NonNullByDefault
-public class LLMToolException extends Exception {
+public class LLMToolException extends ToolException {
 
     @Serial
     private static final long serialVersionUID = 1L;

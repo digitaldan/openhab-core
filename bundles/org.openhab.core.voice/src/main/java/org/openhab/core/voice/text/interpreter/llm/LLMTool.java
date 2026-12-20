@@ -18,16 +18,23 @@ import java.util.Map;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
-import org.openhab.core.common.registry.Identifiable;
+import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolContext;
+import org.openhab.core.tool.ToolException;
+import org.openhab.core.tool.ToolInput;
+import org.openhab.core.tool.ToolInputType;
 
 /**
  * The {@link LLMTool} interface represents a programmatic tool
  * designed to be consumed by an LLM.
  *
  * @author Miguel Álvarez Díez - Initial contribution
+ * @author Dan Cunningham - Extend Tool
+ * @deprecated Use {@link Tool} instead.
  */
+@Deprecated(since = "5.3.0")
 @NonNullByDefault
-public interface LLMTool extends Identifiable<String> {
+public interface LLMTool extends Tool {
 
     /**
      * Returns a simple string that uniquely identifies this service.
@@ -77,4 +84,22 @@ public interface LLMTool extends Identifiable<String> {
      * @throws LLMToolException when invocation of the tool implementation failed
      */
     String call(Map<String, Object> params, @Nullable Locale locale) throws LLMToolException;
+
+    @Override
+    default List<ToolInput> getInputs(@Nullable Locale locale) {
+        return getParamDescriptions(locale).stream().map(param -> {
+            ToolInputType type = switch (param.type()) {
+                case BOOLEAN -> ToolInputType.BOOLEAN;
+                case NUMBER -> ToolInputType.NUMBER;
+                case STRING -> ToolInputType.STRING;
+            };
+            List<String> options = type == ToolInputType.STRING ? param.options() : List.of();
+            return new ToolInput(param.name(), type, param.description(), options, param.required(), List.of(), null);
+        }).toList();
+    }
+
+    @Override
+    default String call(Map<String, Object> inputs, ToolContext context) throws ToolException {
+        return call(inputs, context.locale());
+    }
 }
