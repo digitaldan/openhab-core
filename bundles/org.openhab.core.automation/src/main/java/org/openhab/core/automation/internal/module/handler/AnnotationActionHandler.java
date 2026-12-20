@@ -71,6 +71,26 @@ public class AnnotationActionHandler extends BaseActionModuleHandler {
 
     @Override
     public @Nullable Map<String, @Nullable Object> execute(Map<String, Object> context) {
+        try {
+            return invoke(context);
+        } catch (IllegalAccessException | IllegalArgumentException | InvocationTargetException e) {
+            logger.error("Could not call method '{}' from module type '{}'.", method, moduleType.getUID(), e);
+            return new HashMap<>();
+        }
+    }
+
+    /**
+     * Calls the action method and returns its outputs. Unlike {@link #execute(Map)}, it throws an exception if the
+     * method cannot be called or fails.
+     *
+     * @param context the input values, keyed by input name
+     * @return the output values, keyed by output name
+     * @throws IllegalAccessException if the method is not accessible
+     * @throws IllegalArgumentException if the input values do not match the method parameters
+     * @throws InvocationTargetException if the method threw an exception
+     */
+    public Map<String, @Nullable Object> invoke(Map<String, Object> context)
+            throws IllegalAccessException, InvocationTargetException {
         Map<String, @Nullable Object> output = new HashMap<>();
 
         Annotation[][] annotations = method.getParameterAnnotations();
@@ -110,7 +130,6 @@ public class AnnotationActionHandler extends BaseActionModuleHandler {
             }
         }
 
-        Object result = null;
         Object @Nullable [] arguments = args.toArray();
         if (arguments.length > 0 && logger.isDebugEnabled()) {
             logger.debug("Calling action method {} with the following arguments:", method.getName());
@@ -123,11 +142,7 @@ public class AnnotationActionHandler extends BaseActionModuleHandler {
                 }
             }
         }
-        try {
-            result = method.invoke(this.actionProvider, arguments);
-        } catch (IllegalAccessException | IllegalArgumentException | InvocationTargetException e) {
-            logger.error("Could not call method '{}' from module type '{}'.", method, moduleType.getUID(), e);
-        }
+        Object result = method.invoke(this.actionProvider, arguments);
         if (result != null) {
             if (result instanceof Map<?, ?>) {
                 try {
