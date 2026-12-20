@@ -15,20 +15,26 @@ package org.openhab.core.io.rest.voice.internal;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import java.security.Principal;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openhab.core.audio.AudioManager;
+import org.openhab.core.auth.Role;
 import org.openhab.core.io.rest.LocaleService;
 import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolRegistry;
+import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.VoiceManager;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationArguments;
@@ -38,6 +44,7 @@ import org.openhab.core.voice.text.conversation.ConversationManager;
 
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.SecurityContext;
 
 /**
  * Test class for {@link VoiceResource}.
@@ -55,6 +62,8 @@ public class VoiceResourceTest {
 
     private VoiceResource voiceResource = new VoiceResource(localeService, audioManager, voiceManager,
             conversationManager, toolRegistry);
+
+    private SecurityContext anonymous = securityContext(null, Role.USER);
 
     @SuppressWarnings("unchecked")
     @Test
@@ -102,9 +111,10 @@ public class VoiceResourceTest {
         when(tool2.getLabel(any())).thenReturn("Tool 2");
         when(tool2.getDescription(any())).thenReturn("Description of tool 2");
 
-        when(toolRegistry.getAll()).thenReturn(List.of(tool1, tool2));
+        when(toolRegistry.getTools(new ToolCaller(ToolSource.MODEL, null, Set.of(Role.USER), null), Set.of()))
+                .thenReturn(List.of(tool1, tool2));
 
-        Response response = voiceResource.getLLMTools(null);
+        Response response = voiceResource.getLLMTools(null, anonymous);
         assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
 
         List<LLMToolDTO> entity = (List<LLMToolDTO>) response.getEntity();
@@ -123,12 +133,25 @@ public class VoiceResourceTest {
     }
 
     @Test
+    public void getLLMToolsOnlyListsToolsTheUserMayUse() {
+        Tool tool = mock(Tool.class);
+        when(tool.getUID()).thenReturn("admin-tool");
+        when(toolRegistry.getAll()).thenReturn(List.of(tool));
+        when(toolRegistry.getTools(any(), any())).thenReturn(List.of());
+
+        Response response = voiceResource.getLLMTools(null, securityContext("bob", Role.USER));
+
+        assertEquals(List.of(), response.getEntity());
+        verify(toolRegistry).getTools(new ToolCaller(ToolSource.MODEL, "bob", Set.of(Role.USER), null), Set.of());
+    }
+
+    @Test
     public void testInterpretJsonNullOrBlankTextReturnsBadRequest() {
-        Response nullResponse = voiceResource.interpret(null, null);
+        Response nullResponse = voiceResource.interpret(null, null, anonymous);
         assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), nullResponse.getStatus());
 
         InterpretationRequestDTO blankRequest = new InterpretationRequestDTO("   ", null, null, null, null);
-        Response blankResponse = voiceResource.interpret(null, blankRequest);
+        Response blankResponse = voiceResource.interpret(null, blankRequest, anonymous);
         assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), blankResponse.getStatus());
     }
 
@@ -142,12 +165,12 @@ public class VoiceResourceTest {
 
         InterpretationRequestDTO request = new InterpretationRequestDTO("Turn on the kitchen lights", null, null, null,
                 null);
-        Response response = voiceResource.interpret(null, request);
+        Response response = voiceResource.interpret(null, request, anonymous);
         assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
         assertEquals("Done", response.getEntity());
 
         request = new InterpretationRequestDTO("Turn on the kitchen lights", List.of(), null, List.of(), null);
-        response = voiceResource.interpret(null, request);
+        response = voiceResource.interpret(null, request, anonymous);
         assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
         assertEquals("Done", response.getEntity());
     }
@@ -158,7 +181,7 @@ public class VoiceResourceTest {
 
         InterpretationRequestDTO request = new InterpretationRequestDTO("Turn on the kitchen lights", null, null, null,
                 null);
-        Response response = voiceResource.interpret(null, request);
+        Response response = voiceResource.interpret(null, request, anonymous);
         assertEquals(Response.Status.NOT_FOUND.getStatusCode(), response.getStatus());
     }
 
@@ -174,7 +197,7 @@ public class VoiceResourceTest {
         InterpretationRequestDTO request = new InterpretationRequestDTO("Turn on the kitchen lights",
                 List.of("standard", "gemini"), "conv-1", List.of("tool1", "tool2"), "Kitchen");
 
-        Response response = voiceResource.interpret("en", request);
+        Response response = voiceResource.interpret("en", request, anonymous);
         assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
         assertEquals("Lights turned on", response.getEntity());
     }
@@ -188,10 +211,10 @@ public class VoiceResourceTest {
         when(voiceManager.interpret(eq("Too long"), any(InterpretationArguments.class)))
                 .thenThrow(new InterpretationException("Text exceeds the maximum length"));
 
-        Response response = voiceResource.interpret(null, "conv-1", null, null, "Too long", "hli1");
+        Response response = voiceResource.interpret(null, "conv-1", null, null, "Too long", "hli1", anonymous);
         assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
 
-        response = voiceResource.interpret(null, "conv-1", null, null, "Too long");
+        response = voiceResource.interpret(null, "conv-1", null, null, "Too long", anonymous);
         assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
     }
 
@@ -202,7 +225,7 @@ public class VoiceResourceTest {
         InterpretationRequestDTO request = new InterpretationRequestDTO("Turn on the kitchen lights",
                 List.of("unknown"), null, null, null);
 
-        Response response = voiceResource.interpret(null, request);
+        Response response = voiceResource.interpret(null, request, anonymous);
         assertEquals(Response.Status.NOT_FOUND.getStatusCode(), response.getStatus());
     }
 
@@ -216,7 +239,7 @@ public class VoiceResourceTest {
 
         InterpretationRequestDTO request = new InterpretationRequestDTO("Invalid", null, null, null, null);
 
-        Response response = voiceResource.interpret(null, request);
+        Response response = voiceResource.interpret(null, request, anonymous);
         assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
     }
 
@@ -226,11 +249,12 @@ public class VoiceResourceTest {
         mockInterpreters();
 
         assertEquals(Response.Status.OK.getStatusCode(),
-                voiceResource.interpret(null, conversationId, null, null, "hello", "system").getStatus());
+                voiceResource.interpret(null, conversationId, null, null, "hello", "system", anonymous).getStatus());
         assertEquals(Response.Status.OK.getStatusCode(),
-                voiceResource.interpret(null, conversationId, null, null, "hello").getStatus());
+                voiceResource.interpret(null, conversationId, null, null, "hello", anonymous).getStatus());
         assertEquals(Response.Status.OK.getStatusCode(), voiceResource
-                .interpret(null, new InterpretationRequestDTO("hello", null, conversationId, null, null)).getStatus());
+                .interpret(null, new InterpretationRequestDTO("hello", null, conversationId, null, null), anonymous)
+                .getStatus());
 
         verify(voiceManager).interpret("hello", new InterpretationArguments("system", conversationId, "*", null, null));
         verify(voiceManager, times(2)).interpret("hello",
@@ -245,9 +269,10 @@ public class VoiceResourceTest {
         when(voiceManager.interpret(eq("hello"), any(InterpretationArguments.class)))
                 .thenThrow(new InterpretationException(message));
 
-        for (Response response : List.of(voiceResource.interpret(null, "kitchen.panel", null, null, "hello", "system"),
-                voiceResource.interpret(null, "kitchen.panel", null, null, "hello"), voiceResource.interpret(null,
-                        new InterpretationRequestDTO("hello", null, "kitchen.panel", null, null)))) {
+        for (Response response : List.of(
+                voiceResource.interpret(null, "kitchen.panel", null, null, "hello", "system", anonymous),
+                voiceResource.interpret(null, "kitchen.panel", null, null, "hello", anonymous), voiceResource.interpret(
+                        null, new InterpretationRequestDTO("hello", null, "kitchen.panel", null, null), anonymous))) {
             assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
             assertTrue(String.valueOf(response.getEntity()).contains(message));
         }
@@ -286,15 +311,41 @@ public class VoiceResourceTest {
         when(voiceManager.interpret(eq("hello"), any(InterpretationArguments.class)))
                 .thenThrow(new InterpretationException(message));
 
-        for (Response response : List.of(voiceResource.interpret(null, conversationId, null, null, "hello", "system"),
-                voiceResource.interpret(null, conversationId, null, null, "hello"), voiceResource.interpret(null,
-                        new InterpretationRequestDTO("hello", null, conversationId, null, null)))) {
+        for (Response response : List.of(
+                voiceResource.interpret(null, conversationId, null, null, "hello", "system", anonymous),
+                voiceResource.interpret(null, conversationId, null, null, "hello", anonymous), voiceResource.interpret(
+                        null, new InterpretationRequestDTO("hello", null, conversationId, null, null), anonymous))) {
             assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
             assertTrue(String.valueOf(response.getEntity()).contains(message));
         }
         verify(voiceManager).interpret("hello", new InterpretationArguments("system", conversationId, "*", null, null));
         verify(voiceManager, times(2)).interpret("hello",
                 new InterpretationArguments("", conversationId, "*", null, null));
+    }
+
+    @Test
+    public void testInterpretPassesAuthenticatedUserAndRoles() throws InterpretationException {
+        mockInterpreters();
+        SecurityContext admin = securityContext("alice", Role.ADMIN);
+        ToolCaller caller = new ToolCaller(ToolSource.MODEL, "alice", Set.of(Role.ADMIN), null);
+
+        voiceResource.interpret(null, "", null, null, "hello", "system", admin);
+        voiceResource.interpret(null, "", null, null, "hello", admin);
+        voiceResource.interpret(null, new InterpretationRequestDTO("hello", null, null, null, null), admin);
+
+        verify(voiceManager).interpret("hello", new InterpretationArguments("system", "", "*", null, null, caller));
+        verify(voiceManager, times(2)).interpret("hello", new InterpretationArguments("", "", "*", null, null, caller));
+    }
+
+    private static SecurityContext securityContext(@Nullable String user, String role) {
+        SecurityContext securityContext = mock(SecurityContext.class);
+        if (user != null) {
+            Principal principal = mock(Principal.class);
+            when(principal.getName()).thenReturn(user);
+            when(securityContext.getUserPrincipal()).thenReturn(principal);
+        }
+        when(securityContext.isUserInRole(role)).thenReturn(true);
+        return securityContext;
     }
 
     private void mockInterpreters() throws InterpretationException {
