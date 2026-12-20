@@ -26,6 +26,7 @@ import java.util.Dictionary;
 import java.util.Hashtable;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -42,11 +43,13 @@ import org.openhab.core.i18n.TranslationProvider;
 import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.library.items.SwitchItem;
 import org.openhab.core.test.java.JavaOSGiTest;
+import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolContext;
+import org.openhab.core.tool.ToolInput;
 import org.openhab.core.voice.VoiceManager;
 import org.openhab.core.voice.dialog.DialogContext;
 import org.openhab.core.voice.dialog.DialogRegistration;
 import org.openhab.core.voice.dialog.trigger.ks.KSServiceStub;
-import org.openhab.core.voice.internal.text.interpreter.llm.FindItemsLLMTool;
 import org.openhab.core.voice.stt.STTServiceStub;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.HumanLanguageInterpreterStub;
@@ -79,6 +82,7 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
     private static final String CONFIG_DEFAULT_TTS = "defaultTTS";
     private static final String CONFIG_KEYWORD = "keyword";
     private static final String CONFIG_LANGUAGE = "language";
+    private static final String FIND_ITEMS_TOOL_UID = "item-find";
 
     private @NonNullByDefault({}) VoiceManagerImpl voiceManager;
     private @NonNullByDefault({}) AudioManager audioManager;
@@ -959,6 +963,8 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
             itemRegistry.add(semanticItem);
             itemRegistry.add(helperItem);
             registerService(customHli);
+            registerService(new ToolStub(FIND_ITEMS_TOOL_UID));
+            registerService(new ToolStub("get-date-time"));
             ConfigurationAdmin configAdmin = super.getService(ConfigurationAdmin.class);
             Configuration configuration = configAdmin.getConfiguration(VoiceConfigurationConstants.CONFIGURATION_PID);
 
@@ -974,8 +980,8 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
                 assertNotNull(capturedPrompt[0]);
                 assertTrue(capturedPrompt[0].contains("SemanticLamp"));
                 assertFalse(capturedPrompt[0].contains("HelperSwitch"));
-                assertTrue(capturedPrompt[0].contains(FindItemsLLMTool.ID));
-                assertTrue(capturedTools.contains(FindItemsLLMTool.ID));
+                assertTrue(capturedPrompt[0].contains(FIND_ITEMS_TOOL_UID));
+                assertTrue(capturedTools.contains(FIND_ITEMS_TOOL_UID));
             });
 
             config.put(VoiceConfigurationConstants.CONFIG_PROMPT_ITEMS, VoiceConfigurationConstants.PROMPT_ITEMS_ALL);
@@ -985,8 +991,8 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
                 interpretWithAllTools();
                 assertTrue(capturedPrompt[0].contains("SemanticLamp"));
                 assertTrue(capturedPrompt[0].contains("HelperSwitch"));
-                assertFalse(capturedPrompt[0].contains(FindItemsLLMTool.ID));
-                assertFalse(capturedTools.contains(FindItemsLLMTool.ID));
+                assertFalse(capturedPrompt[0].contains(FIND_ITEMS_TOOL_UID));
+                assertFalse(capturedTools.contains(FIND_ITEMS_TOOL_UID));
                 assertFalse(capturedTools.isEmpty());
             });
         } finally {
@@ -1020,6 +1026,34 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
             voiceManager.interpret("hello", new InterpretationArguments("promptHli", "", "*", "", null));
         } catch (InterpretationException e) {
             throw new AssertionError(e);
+        }
+    }
+
+    private record ToolStub(String uid) implements Tool {
+
+        @Override
+        public String getUID() {
+            return uid;
+        }
+
+        @Override
+        public String getLabel(@Nullable Locale locale) {
+            return uid;
+        }
+
+        @Override
+        public String getDescription(@Nullable Locale locale) {
+            return uid;
+        }
+
+        @Override
+        public List<ToolInput> getInputs(@Nullable Locale locale) {
+            return List.of();
+        }
+
+        @Override
+        public String call(Map<String, Object> inputs, ToolContext context) {
+            return uid;
         }
     }
 }

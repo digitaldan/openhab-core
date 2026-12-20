@@ -27,6 +27,8 @@ import org.openhab.core.io.rest.LocaleService;
 import org.openhab.core.io.rest.RESTConstants;
 import org.openhab.core.io.rest.RESTResource;
 import org.openhab.core.library.types.PercentType;
+import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolRegistry;
 import org.openhab.core.voice.VoiceManager;
 import org.openhab.core.voice.dialog.trigger.ks.KSService;
 import org.openhab.core.voice.stt.STTService;
@@ -35,8 +37,6 @@ import org.openhab.core.voice.text.InterpretationArguments;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationManager;
-import org.openhab.core.voice.text.interpreter.llm.LLMTool;
-import org.openhab.core.voice.text.interpreter.llm.LLMToolRegistry;
 import org.openhab.core.voice.tts.TTSService;
 import org.openhab.core.voice.tts.Voice;
 import org.osgi.service.component.annotations.Activate;
@@ -97,7 +97,7 @@ public class VoiceResource implements RESTResource {
     private final AudioManager audioManager;
     private final VoiceManager voiceManager;
     private final ConversationManager conversationManager;
-    private final LLMToolRegistry llmToolRegistry;
+    private final ToolRegistry toolRegistry;
 
     @Activate
     public VoiceResource( //
@@ -105,12 +105,12 @@ public class VoiceResource implements RESTResource {
             final @Reference AudioManager audioManager, //
             final @Reference VoiceManager voiceManager, //
             final @Reference ConversationManager conversationManager, //
-            final @Reference LLMToolRegistry llmToolRegistry) {
+            final @Reference ToolRegistry toolRegistry) {
         this.localeService = localeService;
         this.audioManager = audioManager;
         this.voiceManager = voiceManager;
         this.conversationManager = conversationManager;
-        this.llmToolRegistry = llmToolRegistry;
+        this.toolRegistry = toolRegistry;
     }
 
     @GET
@@ -310,9 +310,8 @@ public class VoiceResource implements RESTResource {
     public Response getLLMTools(
             @HeaderParam(HttpHeaders.ACCEPT_LANGUAGE) @Parameter(description = "language") @Nullable String language) {
         final Locale locale = localeService.getLocale(language);
-        List<LLMToolDTO> dtos = llmToolRegistry.getAll().stream()
-                .sorted(java.util.Comparator.comparing(LLMTool::getUID)).map(tool -> LLMToolMapper.map(tool, locale))
-                .toList();
+        List<LLMToolDTO> dtos = toolRegistry.getAll().stream().sorted(java.util.Comparator.comparing(Tool::getUID))
+                .map(tool -> LLMToolMapper.map(tool, locale)).toList();
         return Response.ok(dtos).build();
     }
 

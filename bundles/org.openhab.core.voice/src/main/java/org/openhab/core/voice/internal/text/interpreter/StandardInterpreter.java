@@ -42,7 +42,6 @@ import org.openhab.core.library.types.UpDownType;
 import org.openhab.core.types.Command;
 import org.openhab.core.types.RefreshType;
 import org.openhab.core.types.TypeParser;
-import org.openhab.core.voice.internal.text.interpreter.llm.ItemCommandLLMTool;
 import org.openhab.core.voice.security.ItemPermissionResolver;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationException;
@@ -50,7 +49,7 @@ import org.openhab.core.voice.text.InterpreterContext;
 import org.openhab.core.voice.text.UnrecoverableInterpretationException;
 import org.openhab.core.voice.text.conversation.ConversationException;
 import org.openhab.core.voice.text.conversation.ConversationRole;
-import org.openhab.core.voice.text.interpreter.llm.LLMToolCall;
+import org.openhab.core.voice.text.conversation.ToolCall;
 import org.openhab.core.voice.text.interpreter.rulebased.AbstractRuleBasedInterpreter;
 import org.openhab.core.voice.text.interpreter.rulebased.Expression;
 import org.openhab.core.voice.text.interpreter.rulebased.Rule;
@@ -73,6 +72,9 @@ import org.osgi.service.component.annotations.Reference;
 @Component(service = HumanLanguageInterpreter.class)
 public class StandardInterpreter extends AbstractRuleBasedInterpreter {
     public static final String VOICE_SYSTEM_NAMESPACE = "voiceSystem";
+
+    /** The UID of the send command tool in the {@code org.openhab.core.tool.standard} bundle. */
+    static final String ITEM_COMMAND_TOOL_UID = "item-send-command";
 
     private static final String COMMANDS_NOT_ALLOWED = "commands_not_allowed";
 
@@ -102,12 +104,12 @@ public class StandardInterpreter extends AbstractRuleBasedInterpreter {
             return;
         }
 
-        boolean canSendCommand = context.tools().stream().anyMatch(t -> ItemCommandLLMTool.ID.equals(t.getUID()));
+        boolean canSendCommand = context.tools().stream().anyMatch(t -> ITEM_COMMAND_TOOL_UID.equals(t.getUID()));
         if (!canSendCommand) {
             throw new UnrecoverableInterpretationException(language.getString(COMMANDS_NOT_ALLOWED));
         }
 
-        LLMToolCall toolCall = new LLMToolCall(ItemCommandLLMTool.ID,
+        ToolCall toolCall = new ToolCall(ITEM_COMMAND_TOOL_UID,
                 Map.of("itemName", item.getName(), "command", command.toString()));
         String toolResult = "Successfully sent command '" + command + "' to item '" + item.getName() + "'.";
         try {

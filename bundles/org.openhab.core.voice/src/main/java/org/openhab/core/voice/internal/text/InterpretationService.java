@@ -20,6 +20,7 @@ import java.util.Map;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.i18n.LocaleProvider;
+import org.openhab.core.tool.Tool;
 import org.openhab.core.voice.internal.VoiceConfigurationConstants;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationException;
@@ -28,7 +29,6 @@ import org.openhab.core.voice.text.UnrecoverableInterpretationException;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationException;
 import org.openhab.core.voice.text.conversation.ConversationRole;
-import org.openhab.core.voice.text.interpreter.llm.LLMTool;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Modified;
@@ -94,7 +94,7 @@ public class InterpretationService {
      *             the conversation nor passed to an interpreter), or if interpretation fails
      */
     public String interpret(String text, List<HumanLanguageInterpreter> interpreters, Conversation conversation,
-            Collection<LLMTool> tools, @Nullable Locale locale, @Nullable String locationItem,
+            Collection<Tool> tools, @Nullable Locale locale, @Nullable String locationItem,
             @Nullable String baseSystemPrompt) throws InterpretationException {
         checkTextLength(text);
         try {

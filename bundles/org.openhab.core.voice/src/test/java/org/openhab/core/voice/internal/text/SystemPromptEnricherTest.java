@@ -38,11 +38,10 @@ import org.openhab.core.library.items.SwitchItem;
 import org.openhab.core.semantics.Location;
 import org.openhab.core.semantics.Point;
 import org.openhab.core.semantics.SemanticTags;
+import org.openhab.core.tool.Tool;
 import org.openhab.core.voice.internal.VoiceManagerConfiguration;
 import org.openhab.core.voice.internal.VoiceServiceResolver;
-import org.openhab.core.voice.internal.text.interpreter.llm.FindItemsLLMTool;
 import org.openhab.core.voice.security.ItemPermissionResolver;
-import org.openhab.core.voice.text.interpreter.llm.LLMTool;
 
 /**
  * Unit tests for {@link SystemPromptEnricher}.
@@ -215,13 +214,14 @@ public class SystemPromptEnricherTest {
         hasLocation(light, kitchen);
         when(configuration.isPromptLimitedToSemanticModel()).thenReturn(true);
 
-        String result = enricher.enrich("Base prompt", List.of(tool(FindItemsLLMTool.ID)), Locale.ENGLISH)
+        String result = enricher
+                .enrich("Base prompt", List.of(tool(SystemPromptEnricher.FIND_ITEMS_TOOL_UID)), Locale.ENGLISH)
                 .systemPrompt();
 
         assertNotNull(result);
         assertTrue(result.contains("Kitchen :MockKitchen\n..Kitchen_Light Switch :MockLight"), result);
         assertFalse(result.contains("Helper_Switch"));
-        assertTrue(result.contains(FindItemsLLMTool.ID));
+        assertTrue(result.contains(SystemPromptEnricher.FIND_ITEMS_TOOL_UID));
     }
 
     @Test
@@ -230,7 +230,8 @@ public class SystemPromptEnricherTest {
         when(itemPermissionResolver.isAccessible(any())).thenReturn(true);
         when(configuration.isPromptLimitedToSemanticModel()).thenReturn(true);
 
-        String result = enricher.enrich("Base prompt", List.of(tool(FindItemsLLMTool.ID)), Locale.ENGLISH)
+        String result = enricher
+                .enrich("Base prompt", List.of(tool(SystemPromptEnricher.FIND_ITEMS_TOOL_UID)), Locale.ENGLISH)
                 .systemPrompt();
 
         assertNotNull(result);
@@ -246,7 +247,7 @@ public class SystemPromptEnricherTest {
         when(itemRegistry.getItems()).thenReturn(List.of(light, helper));
         when(itemPermissionResolver.isAccessible(any())).thenReturn(true);
         when(configuration.isPromptLimitedToSemanticModel()).thenReturn(true);
-        LLMTool other = tool("other");
+        Tool other = tool("other");
 
         SystemPromptEnricher.EnrichedPrompt result = enricher.enrich("Base prompt", List.of(other), Locale.ENGLISH);
 
@@ -254,15 +255,15 @@ public class SystemPromptEnricherTest {
         assertNotNull(prompt);
         assertTrue(prompt.contains("Kitchen_Light"));
         assertTrue(prompt.contains("Helper_Switch"));
-        assertFalse(prompt.contains(FindItemsLLMTool.ID));
+        assertFalse(prompt.contains(SystemPromptEnricher.FIND_ITEMS_TOOL_UID));
         assertEquals(List.of(other), result.tools());
     }
 
     @Test
     public void enrichDropsFindItemsToolWhenAllItemsAreListed() {
         when(itemRegistry.getItems()).thenReturn(List.of());
-        LLMTool findItems = tool(FindItemsLLMTool.ID);
-        LLMTool other = tool("other");
+        Tool findItems = tool(SystemPromptEnricher.FIND_ITEMS_TOOL_UID);
+        Tool other = tool("other");
 
         assertEquals(List.of(other), enricher.enrich(null, List.of(findItems, other), Locale.ENGLISH).tools());
     }
@@ -270,8 +271,8 @@ public class SystemPromptEnricherTest {
     @Test
     public void enrichKeepsFindItemsToolWhenLimitedToSemanticModel() {
         when(itemRegistry.getItems()).thenReturn(List.of());
-        LLMTool findItems = tool(FindItemsLLMTool.ID);
-        LLMTool other = tool("other");
+        Tool findItems = tool(SystemPromptEnricher.FIND_ITEMS_TOOL_UID);
+        Tool other = tool("other");
         when(configuration.isPromptLimitedToSemanticModel()).thenReturn(true);
 
         assertEquals(List.of(findItems, other),
@@ -292,8 +293,8 @@ public class SystemPromptEnricherTest {
         when(metadataRegistry.get(key)).thenReturn(new Metadata(key, "", Map.of(REL_HAS_LOCATION, location.getName())));
     }
 
-    private static LLMTool tool(String uid) {
-        LLMTool tool = mock(LLMTool.class);
+    private static Tool tool(String uid) {
+        Tool tool = mock(Tool.class);
         when(tool.getUID()).thenReturn(uid);
         return tool;
     }

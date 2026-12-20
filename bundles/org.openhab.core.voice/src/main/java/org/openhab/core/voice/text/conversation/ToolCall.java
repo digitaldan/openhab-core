@@ -1,0 +1,66 @@
+/*
+ * Copyright (c) 2010-2026 Contributors to the openHAB project
+ *
+ * See the NOTICE file(s) distributed with this work for additional
+ * information.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0
+ *
+ * SPDX-License-Identifier: EPL-2.0
+ */
+package org.openhab.core.voice.text.conversation;
+
+import java.util.Map;
+
+import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
+
+import com.google.gson.Gson;
+import com.google.gson.JsonSyntaxException;
+
+/**
+ * A tool call, as stored in a {@link ConversationRole#TOOL_CALL} message.
+ *
+ * @author Florian Hotze - Initial contribution
+ * @author Dan Cunningham - Replace LLMToolCall with a record
+ * @since 5.3.0
+ *
+ * @param tool the UID of the {@link org.openhab.core.tool.Tool}
+ * @param params the input values, keyed by input name
+ */
+@NonNullByDefault
+public record ToolCall(String tool, Map<String, Object> params) {
+
+    private static final Gson GSON = new Gson();
+
+    /**
+     * Serializes this tool call to JSON.
+     *
+     * @return the JSON
+     */
+    public String toJson() {
+        return GSON.toJson(this);
+    }
+
+    /**
+     * Deserializes a tool call from JSON.
+     *
+     * @param json the JSON to deserialize
+     * @return the tool call
+     * @throws JsonSyntaxException if {@code json} is not a valid tool call
+     */
+    public static ToolCall fromJson(String json) throws JsonSyntaxException {
+        ToolCall call = GSON.fromJson(json, ToolCall.class);
+        // Gson leaves fields missing from the JSON null, whatever their declared nullness.
+        if (call == null || isMissing(call.tool()) || isMissing(call.params())) {
+            throw new JsonSyntaxException("Invalid tool call: " + json);
+        }
+        return call;
+    }
+
+    private static boolean isMissing(@Nullable Object value) {
+        return value == null;
+    }
+}

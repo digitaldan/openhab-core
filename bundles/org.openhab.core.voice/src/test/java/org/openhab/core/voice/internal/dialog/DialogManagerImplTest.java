@@ -47,6 +47,8 @@ import org.openhab.core.events.EventPublisher;
 import org.openhab.core.i18n.LocaleProvider;
 import org.openhab.core.storage.Storage;
 import org.openhab.core.storage.StorageService;
+import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolRegistry;
 import org.openhab.core.voice.dialog.DialogContext;
 import org.openhab.core.voice.dialog.DialogRegistration;
 import org.openhab.core.voice.dialog.trigger.DTServiceHandle;
@@ -71,8 +73,6 @@ import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.HumanLanguageInterpreterRegistry;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.conversation.ConversationManager;
-import org.openhab.core.voice.text.interpreter.llm.LLMTool;
-import org.openhab.core.voice.text.interpreter.llm.LLMToolRegistry;
 import org.openhab.core.voice.tts.TTSService;
 import org.openhab.core.voice.tts.TTSServiceRegistry;
 import org.openhab.core.voice.tts.Voice;
@@ -89,7 +89,7 @@ public class DialogManagerImplTest {
     private final AudioManager audioManager = mock(AudioManager.class);
     private final EventPublisher eventPublisher = mock(EventPublisher.class);
     private final StorageService storageService = mock(StorageService.class);
-    private final LLMToolRegistry llmToolRegistry = mock(LLMToolRegistry.class);
+    private final ToolRegistry toolRegistry = mock(ToolRegistry.class);
     private final TTSServiceRegistry ttsRegistry = mock(TTSServiceRegistry.class);
     private final STTServiceRegistry sttRegistry = mock(STTServiceRegistry.class);
     private final KSServiceRegistry ksRegistry = mock(KSServiceRegistry.class);
@@ -119,9 +119,8 @@ public class DialogManagerImplTest {
         sttHandles.clear();
 
         dialogManager = new DialogManagerImpl(localeProvider, audioManager, eventPublisher, storageService,
-                llmToolRegistry, ttsRegistry, sttRegistry, ksRegistry, hliRegistry, audioSinkRegistry,
-                audioSourceRegistry, conversationManager, interpretationService, speechSynthesizer, i18nProvider,
-                voiceServiceResolver);
+                toolRegistry, ttsRegistry, sttRegistry, ksRegistry, hliRegistry, audioSinkRegistry, audioSourceRegistry,
+                conversationManager, interpretationService, speechSynthesizer, i18nProvider, voiceServiceResolver);
     }
 
     private DialogContext createValidContext(String sourceId, String sinkId)
@@ -749,8 +748,7 @@ public class DialogManagerImplTest {
                 .forClass(RegistryChangeListener.class);
         ArgumentCaptor<RegistryChangeListener<HumanLanguageInterpreter>> hliCaptor = ArgumentCaptor
                 .forClass(RegistryChangeListener.class);
-        ArgumentCaptor<RegistryChangeListener<LLMTool>> llmCaptor = ArgumentCaptor
-                .forClass(RegistryChangeListener.class);
+        ArgumentCaptor<RegistryChangeListener<Tool>> llmCaptor = ArgumentCaptor.forClass(RegistryChangeListener.class);
 
         dialogManager.activate(Map.of());
 
@@ -758,7 +756,7 @@ public class DialogManagerImplTest {
         verify(sttRegistry).addRegistryChangeListener(sttCaptor.capture());
         verify(ksRegistry).addRegistryChangeListener(ksCaptor.capture());
         verify(hliRegistry).addRegistryChangeListener(hliCaptor.capture());
-        verify(llmToolRegistry).addRegistryChangeListener(llmCaptor.capture());
+        verify(toolRegistry).addRegistryChangeListener(llmCaptor.capture());
         verify(audioSinkRegistry).addRegistryChangeListener(any());
         verify(audioSourceRegistry).addRegistryChangeListener(any());
 
@@ -802,10 +800,10 @@ public class DialogManagerImplTest {
         verify(getKSHandle("source-4")).abort();
         verify(getSourceStream("source-4")).close();
 
-        // Test LLMTool removal
-        LLMTool tool = mock(LLMTool.class);
+        // Test Tool removal
+        Tool tool = mock(Tool.class);
         when(tool.getUID()).thenReturn("tool-1");
-        DialogContext context5 = createValidContextBuilder("source-5", "sink-5").withLLMTools(Set.of(tool)).build();
+        DialogContext context5 = createValidContextBuilder("source-5", "sink-5").withTools(Set.of(tool)).build();
         dialogManager.startDialog(context5);
         assertEquals(1, dialogManager.getDialogsContexts().size());
 

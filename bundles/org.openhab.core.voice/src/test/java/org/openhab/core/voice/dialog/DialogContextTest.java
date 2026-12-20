@@ -23,9 +23,9 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
 import org.openhab.core.audio.AudioSink;
 import org.openhab.core.audio.AudioSource;
+import org.openhab.core.tool.Tool;
 import org.openhab.core.voice.stt.STTService;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
-import org.openhab.core.voice.text.interpreter.llm.LLMTool;
 import org.openhab.core.voice.tts.TTSService;
 
 /**
@@ -37,18 +37,18 @@ import org.openhab.core.voice.tts.TTSService;
 public class DialogContextTest {
 
     @Test
-    public void withLLMToolsClearsToolsEvenIfAlreadySet() {
+    public void withToolsClearsToolsEvenIfAlreadySet() {
         DialogContext.Builder builder = new DialogContext.Builder("keyword", Locale.ENGLISH)
                 .withSource(mock(AudioSource.class)).withSink(mock(AudioSink.class)).withSTT(mock(STTService.class))
                 .withTTS(mock(TTSService.class)).withHLI(mock(HumanLanguageInterpreter.class));
 
-        LLMTool tool = mock(LLMTool.class);
-        builder.withLLMTools(List.of(tool));
+        Tool tool = mock(Tool.class);
+        builder.withTools(List.of(tool));
         DialogContext contextWithTools = builder.build();
-        assertEquals(List.of(tool), contextWithTools.llmTools());
+        assertEquals(List.of(tool), contextWithTools.tools());
 
-        builder.withLLMTools(List.of());
+        builder.withTools(List.of());
         DialogContext contextCleared = builder.build();
-        assertTrue(contextCleared.llmTools().isEmpty());
+        assertTrue(contextCleared.tools().isEmpty());
     }
 }

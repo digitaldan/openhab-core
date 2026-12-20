@@ -274,7 +274,7 @@ public class DialogProcessor {
                         boolean interpreted = true;
                         try {
                             answer = interpretationService.interpret(question, dialogContext.hlis(),
-                                    dialogContext.conversation(), dialogContext.llmTools(), dialogContext.locale(),
+                                    dialogContext.conversation(), dialogContext.tools(), dialogContext.locale(),
                                     dialogContext.locationItem(), dialogContext.systemPrompt());
                         } catch (InterpretationException e) {
                             answer = e.getMessage() != null ? e.getMessage() : "Unexpected error";

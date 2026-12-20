@@ -16,10 +16,10 @@ import java.util.Collection;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.openhab.core.tool.Tool;
 import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.text.conversation.Conversation;
-import org.openhab.core.voice.text.interpreter.llm.LLMTool;
 
 /**
  * Context passed to the {@link HumanLanguageInterpreter}
@@ -35,13 +35,13 @@ import org.openhab.core.voice.text.interpreter.llm.LLMTool;
  * @param caller the caller of the request
  */
 @NonNullByDefault
-public record InterpreterContext(Conversation conversation, Collection<LLMTool> tools, @Nullable String locationItem,
+public record InterpreterContext(Conversation conversation, Collection<Tool> tools, @Nullable String locationItem,
         @Nullable String systemPrompt, ToolCaller caller) {
 
     /**
      * Creates a context for a caller without an authenticated user, see {@link ToolCaller#anonymous}.
      */
-    public InterpreterContext(Conversation conversation, Collection<LLMTool> tools, @Nullable String locationItem,
+    public InterpreterContext(Conversation conversation, Collection<Tool> tools, @Nullable String locationItem,
             @Nullable String systemPrompt) {
         this(conversation, tools, locationItem, systemPrompt, ToolCaller.anonymous(ToolSource.MODEL, null));
     }
