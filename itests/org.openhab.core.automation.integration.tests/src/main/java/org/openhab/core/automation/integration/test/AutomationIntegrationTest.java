@@ -55,6 +55,7 @@ import org.openhab.core.automation.RuleRegistry;
 import org.openhab.core.automation.RuleRunResult;
 import org.openhab.core.automation.RuleRunResult.Outcome;
 import org.openhab.core.automation.RuleStatus;
+import org.openhab.core.automation.RuleToolCall;
 import org.openhab.core.automation.Trigger;
 import org.openhab.core.automation.Visibility;
 import org.openhab.core.automation.events.RuleAddedEvent;
@@ -99,6 +100,12 @@ import org.openhab.core.service.StartLevelService;
 import org.openhab.core.storage.StorageService;
 import org.openhab.core.test.java.JavaOSGiTest;
 import org.openhab.core.thing.ThingRegistry;
+import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolContext;
+import org.openhab.core.tool.ToolExecutor;
+import org.openhab.core.tool.ToolRegistry;
+import org.openhab.core.tool.ToolSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -112,6 +119,7 @@ import org.slf4j.LoggerFactory;
 public class AutomationIntegrationTest extends JavaOSGiTest {
 
     private static final String RESULT_ACTION_TYPE = "test.ResultAction";
+    private static final ToolContext TOOL_CONTEXT = ToolContext.of(ToolCaller.anonymous(ToolSource.MODEL, null), null);
 
     private final Logger logger = LoggerFactory.getLogger(AutomationIntegrationTest.class);
     private @Nullable EventPublisher eventPublisher;
@@ -715,9 +723,70 @@ public class AutomationIntegrationTest extends JavaOSGiTest {
         ruleRegistry.remove(rule.getUID());
     }
 
+    @Test
+    public void assertThatTheToolOfARuleFollowsTheRule() {
+        ToolRegistry toolRegistry = Objects.requireNonNull(getService(ToolRegistry.class));
+        ToolExecutor toolExecutor = Objects.requireNonNull(getService(ToolExecutor.class));
+        Rule rule = addResultRule(List.of(toolTrigger(false)), List.of(), List.of(resultAction("first", "reply")));
+        String toolUID = "rule:" + rule.getUID();
+
+        waitForAssert(() -> assertThat(toolRegistry.get(toolUID), is(notNullValue())), 3000, 100);
+        Tool tool = Objects.requireNonNull(toolRegistry.get(toolUID));
+        assertThat(tool.getDescription(null), is("Plays a station"));
+        assertThat(tool.getSentences(null), contains("play {station}"));
+        assertThat(tool.isAdminOnly(), is(false));
+        assertThat(toolExecutor.call(toolUID, Map.of("station", "Jazz"), TOOL_CONTEXT, false),
+                is(new ToolExecutor.Outcome(ToolExecutor.Outcome.Status.DONE, "Playing Jazz")));
+
+        ruleEngine.setEnabled(rule.getUID(), false);
+        waitForAssert(() -> assertThat(toolRegistry.get(toolUID), is(nullValue())), 3000, 100);
+
+        ruleEngine.setEnabled(rule.getUID(), true);
+        waitForAssert(() -> assertThat(toolRegistry.get(toolUID), is(notNullValue())), 3000, 100);
+
+        ruleRegistry
+                .update(RuleBuilder.create(rule).withName("Radio").withTriggers(List.of(toolTrigger(true))).build());
+        waitForAssert(() -> {
+            Tool updated = toolRegistry.get(toolUID);
+            assertThat(updated, is(notNullValue()));
+            assertThat(Objects.requireNonNull(updated).getLabel(null), is("Radio"));
+            assertThat(Objects.requireNonNull(updated).isAdminOnly(), is(true));
+        }, 3000, 100);
+
+        ruleRegistry.remove(rule.getUID());
+        waitForAssert(() -> assertThat(toolRegistry.get(toolUID), is(nullValue())), 3000, 100);
+    }
+
+    @Test
+    public void assertThatARuleToolDeclinesWhenConditionsAreNotMet() {
+        ToolRegistry toolRegistry = Objects.requireNonNull(getService(ToolRegistry.class));
+        ToolExecutor toolExecutor = Objects.requireNonNull(getService(ToolExecutor.class));
+        Condition lampIsOn = ModuleBuilder.createCondition().withId("lampIsOn").withTypeUID("core.ItemStateCondition")
+                .withConfiguration(new Configuration(Map.of("itemName", "myLampItem", "operator", "=", "state", "ON")))
+                .build();
+        Rule rule = addResultRule(List.of(toolTrigger(false)), List.of(lampIsOn),
+                List.of(resultAction("first", "reply")));
+        String toolUID = "rule:" + rule.getUID();
+        waitForAssert(() -> assertThat(toolRegistry.get(toolUID), is(notNullValue())), 3000, 100);
+
+        ToolExecutor.Outcome outcome = toolExecutor.call(toolUID, Map.of("station", "Jazz"), TOOL_CONTEXT, false);
+
+        assertThat(outcome.status(), is(ToolExecutor.Outcome.Status.DECLINED));
+        ruleRegistry.remove(rule.getUID());
+    }
+
+    private Trigger toolTrigger(boolean adminOnly) {
+        return ModuleBuilder.createTrigger().withId("tool").withTypeUID("core.ToolCallTrigger")
+                .withConfiguration(new Configuration(
+                        Map.of("description", "Plays a station", "inputs", List.of("station | string | true"),
+                                "sentences", List.of("play {station}"), "adminOnly", adminOnly)))
+                .build();
+    }
+
     /**
      * @param mode {@code ok}, {@code error} to throw an error, {@code handled} to throw an
-     *            {@link ActionFailedException}, or {@code block} to wait for {@link #release}
+     *            {@link ActionFailedException}, {@code block} to wait for {@link #release}, or {@code reply} to reply
+     *            to the call of the tool trigger {@code tool}
      */
     private Action resultAction(String id, String mode) {
         return ModuleBuilder.createAction().withId(id).withTypeUID(RESULT_ACTION_TYPE)
@@ -784,6 +853,8 @@ public class AutomationIntegrationTest extends JavaOSGiTest {
                                     Thread.currentThread().interrupt();
                                 }
                             }
+                            case "reply" -> ((RuleToolCall) Objects.requireNonNull(context.get("tool.toolCall")))
+                                    .reply("Playing " + context.get("tool.station"));
                             default -> {
                             }
                         }
