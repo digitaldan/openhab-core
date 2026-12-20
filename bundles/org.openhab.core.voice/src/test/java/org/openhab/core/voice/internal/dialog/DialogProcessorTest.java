@@ -45,6 +45,8 @@ import org.mockito.InOrder;
 import org.openhab.core.audio.AudioSink;
 import org.openhab.core.audio.AudioSource;
 import org.openhab.core.i18n.LocaleProvider;
+import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.dialog.DialogContext;
 import org.openhab.core.voice.dialog.trigger.DTErrorEvent;
 import org.openhab.core.voice.dialog.trigger.DTException;
@@ -183,6 +185,7 @@ public class DialogProcessorTest {
         when(hli2.interpret(any(Locale.class), any(InterpreterContext.class))).thenReturn("success answer");
 
         DialogContext context = createTestContext(List.of(hli1, hli2));
+        when(context.source().getId()).thenReturn("kitchen-mic");
 
         DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
                 speechSynthesizer, i18nProvider, eventListener);
@@ -194,7 +197,8 @@ public class DialogProcessorTest {
         sttListenerCaptor.getValue().sttEventReceived(new SpeechRecognitionEvent("hello", 1.0f));
 
         verify(hli1, times(1)).interpret(any(Locale.class), any(InterpreterContext.class));
-        verify(hli2, times(1)).interpret(any(Locale.class), any(InterpreterContext.class));
+        verify(hli2, times(1)).interpret(any(Locale.class), argThat((InterpreterContext ctx) -> ToolCaller
+                .anonymous(ToolSource.MODEL, "kitchen-mic").equals(ctx.caller())));
         verify(speechSynthesizer, times(1)).say(eq("success answer"), eq(context.tts()), eq(context.voice()),
                 eq(context.sink()), eq(null));
     }

@@ -861,11 +861,12 @@ public class DialogManagerImplTest {
             throws AudioException, STTException, KSException, InterpretationException, InterruptedException {
         CountDownLatch enterInterpretLatch = new CountDownLatch(1);
         CountDownLatch finishInterpretLatch = new CountDownLatch(1);
-        when(interpretationService.interpret(any(), any(), any(), any(), any(), any(), any())).thenAnswer(inv -> {
-            enterInterpretLatch.countDown();
-            assertTrue(finishInterpretLatch.await(5, TimeUnit.SECONDS));
-            return "ok";
-        });
+        when(interpretationService.interpret(any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenAnswer(inv -> {
+                    enterInterpretLatch.countDown();
+                    assertTrue(finishInterpretLatch.await(5, TimeUnit.SECONDS));
+                    return "ok";
+                });
 
         DialogContext context = createValidContext("source-interpret", "sink-interpret");
         ArgumentCaptor<STTListener> sttListenerCaptor = ArgumentCaptor.forClass(STTListener.class);

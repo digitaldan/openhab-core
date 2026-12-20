@@ -21,6 +21,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.i18n.LocaleProvider;
 import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.voice.internal.VoiceConfigurationConstants;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationException;
@@ -41,6 +42,7 @@ import org.slf4j.LoggerFactory;
  * Encapsulates conversation history recording, fallback loops, and error recording.
  *
  * @author Florian Hotze - Initial contribution
+ * @author Dan Cunningham - Add the caller
  */
 @Component(service = InterpretationService.class, configurationPid = VoiceConfigurationConstants.CONFIGURATION_PID)
 @NonNullByDefault
@@ -89,13 +91,14 @@ public class InterpretationService {
      * @param locale target locale
      * @param locationItem optional location item
      * @param baseSystemPrompt optional base LLM system prompt
+     * @param caller the caller, used to check the permissions of tool calls
      * @return the interpretation result
      * @throws InterpretationException if the text exceeds the configured maximum length (it is then neither added to
      *             the conversation nor passed to an interpreter), or if interpretation fails
      */
     public String interpret(String text, List<HumanLanguageInterpreter> interpreters, Conversation conversation,
             Collection<Tool> tools, @Nullable Locale locale, @Nullable String locationItem,
-            @Nullable String baseSystemPrompt) throws InterpretationException {
+            @Nullable String baseSystemPrompt, ToolCaller caller) throws InterpretationException {
         checkTextLength(text);
         try {
             conversation.addMessage(ConversationRole.USER, text);
@@ -110,7 +113,7 @@ public class InterpretationService {
                 nullSafeLocale);
 
         InterpreterContext context = new InterpreterContext(conversation, enriched.tools(), locationItem,
-                enriched.systemPrompt());
+                enriched.systemPrompt(), caller);
         InterpretationException exception = null;
 
         for (var interpreter : interpreters) {

@@ -25,6 +25,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.common.ThreadPoolManager;
+import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.dialog.DialogContext;
 import org.openhab.core.voice.dialog.trigger.DTErrorEvent;
 import org.openhab.core.voice.dialog.trigger.DTEvent;
@@ -275,7 +277,8 @@ public class DialogProcessor {
                         try {
                             answer = interpretationService.interpret(question, dialogContext.hlis(),
                                     dialogContext.conversation(), dialogContext.tools(), dialogContext.locale(),
-                                    dialogContext.locationItem(), dialogContext.systemPrompt());
+                                    dialogContext.locationItem(), dialogContext.systemPrompt(),
+                                    ToolCaller.anonymous(ToolSource.MODEL, dialogContext.source().getId()));
                         } catch (InterpretationException e) {
                             answer = e.getMessage() != null ? e.getMessage() : "Unexpected error";
                             interpreted = false;

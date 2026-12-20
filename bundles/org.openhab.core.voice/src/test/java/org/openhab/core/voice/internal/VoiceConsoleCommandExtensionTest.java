@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,6 +30,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.openhab.core.audio.AudioManager;
+import org.openhab.core.auth.Role;
 import org.openhab.core.events.EventPublisher;
 import org.openhab.core.i18n.LocaleProvider;
 import org.openhab.core.io.console.Console;
@@ -36,7 +38,9 @@ import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.storage.Storage;
 import org.openhab.core.storage.StorageService;
 import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolRegistry;
+import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.VoiceManager;
 import org.openhab.core.voice.dialog.DialogRegistration;
 import org.openhab.core.voice.internal.text.conversation.ConversationManagerImpl;
@@ -95,6 +99,15 @@ public class VoiceConsoleCommandExtensionTest {
         ArgumentCaptor<InterpretationArguments> captor = ArgumentCaptor.forClass(InterpretationArguments.class);
         verify(voiceManagerMock).interpret(eq("turn on"), captor.capture());
         assertEquals("a,b", captor.getValue().toolIdList());
+    }
+
+    @Test
+    public void interpretRunsAsAdministrator() throws Exception {
+        extension.execute(new String[] { "interpret", "turn", "on" }, consoleMock);
+
+        ArgumentCaptor<InterpretationArguments> captor = ArgumentCaptor.forClass(InterpretationArguments.class);
+        verify(voiceManagerMock).interpret(eq("turn on"), captor.capture());
+        assertEquals(new ToolCaller(ToolSource.MODEL, null, Set.of(Role.ADMIN), "console"), captor.getValue().caller());
     }
 
     @Test
