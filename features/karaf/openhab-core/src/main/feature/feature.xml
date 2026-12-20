@@ -192,6 +192,13 @@
 		<bundle>mvn:org.openhab.core.bundles/org.openhab.core.io.http.auth/${project.version}</bundle>
 	</feature>
 
+	<feature name="openhab-core-io-mcp-client" description="Model Context Protocol (MCP) client" version="${project.version}">
+		<feature>openhab-core-base</feature>
+		<bundle>mvn:org.openhab.core.bundles/org.openhab.core.io.mcp.client/${project.version}</bundle>
+		<requirement>openhab.tp;filter:="(feature=mcp)"</requirement>
+		<feature dependency="true">openhab.tp-mcp</feature>
+	</feature>
+
 	<feature name="openhab-core-io-rest-auth" version="${project.version}">
 		<feature>openhab-core-base</feature>
 		<feature>openhab-core-auth-jaas</feature>

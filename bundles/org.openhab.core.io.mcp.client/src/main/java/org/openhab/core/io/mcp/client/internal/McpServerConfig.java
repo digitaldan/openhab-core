@@ -1,0 +1,44 @@
+/*
+ * Copyright (c) 2010-2026 Contributors to the openHAB project
+ *
+ * See the NOTICE file(s) distributed with this work for additional
+ * information.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0
+ *
+ * SPDX-License-Identifier: EPL-2.0
+ */
+package org.openhab.core.io.mcp.client.internal;
+
+import java.net.URI;
+
+import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
+
+/**
+ * The {@link McpServerConfig} record holds the configuration of an MCP server.
+ *
+ * @author Dan Cunningham - Initial contribution
+ *
+ * @param id the server id, used in the UIDs and tags of its tools
+ * @param url the URL of the Streamable HTTP endpoint of the server
+ * @param token the bearer token sent to the server, or {@code null} if it needs none
+ * @param enabled whether the client connects to the server
+ * @param adminOnly whether the tools of the server can only be used by administrators
+ * @param alwaysConfirm whether all tools of the server are treated as risky, whatever the server says about them
+ */
+@NonNullByDefault
+record McpServerConfig(String id, URI url, @Nullable String token, boolean enabled, boolean adminOnly,
+        boolean alwaysConfirm) {
+
+    /**
+     * Returns a string without the token, so that the token never ends up in a log.
+     */
+    @Override
+    public String toString() {
+        return "McpServerConfig[id=" + id + ", url=" + url + ", enabled=" + enabled + ", adminOnly=" + adminOnly
+                + ", alwaysConfirm=" + alwaysConfirm + "]";
+    }
+}

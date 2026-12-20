@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<config-description:config-descriptions
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:config-description="https://openhab.org/schemas/config-description/v1.0.0"
+	xsi:schemaLocation="https://openhab.org/schemas/config-description/v1.0.0
+	https://openhab.org/schemas/config-description-1.0.0.xsd">
+
+	<config-description uri="system:mcpclient">
+		<parameter name="servers" type="text" multiple="true">
+			<label>Servers</label>
+			<description>The MCP servers whose tools can be used, one per line as id=URL, e.g.
+				search=http://127.0.0.1:3000/mcp.
+				The id may only contain letters, digits, _ and -. The servers must support the
+				Streamable HTTP transport.</description>
+		</parameter>
+		<parameter name="enabled" type="text" multiple="true">
+			<label>Enabled Servers</label>
+			<description>The servers to connect to. Their tools are added to the tools of openHAB.</description>
+		</parameter>
+		<parameter name="adminOnly" type="text" multiple="true">
+			<label>Admin Only Servers</label>
+			<description>The servers whose tools can only be used by administrators.</description>
+		</parameter>
+		<parameter name="alwaysConfirm" type="text" multiple="true">
+			<label>Always Confirm Servers</label>
+			<description>The servers whose tools are all treated as risky, whatever the server says about them, so calls from
+				models and sentences must be confirmed. Tools that the server does not mark as read-only or as not destructive are
+				treated as risky anyway.</description>
+		</parameter>
+		<parameter name="tokens" type="text" multiple="true">
+			<context>password</context>
+			<label>Access Tokens</label>
+			<description>The bearer tokens of the servers that need one, one per line as id=token.</description>
+		</parameter>
+	</config-description>
+
+</config-description:config-descriptions>
