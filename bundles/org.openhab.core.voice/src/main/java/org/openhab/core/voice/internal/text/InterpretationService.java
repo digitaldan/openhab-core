@@ -42,7 +42,7 @@ import org.slf4j.LoggerFactory;
  * Encapsulates conversation history recording, fallback loops, and error recording.
  *
  * @author Florian Hotze - Initial contribution
- * @author Dan Cunningham - Add the caller
+ * @author Dan Cunningham - Add the caller and remove the messages of failed interpreters
  */
 @Component(service = InterpretationService.class, configurationPid = VoiceConfigurationConstants.CONFIGURATION_PID)
 @NonNullByDefault
@@ -83,6 +83,11 @@ public class InterpretationService {
 
     /**
      * Interprets user text using the given interpreters and context.
+     * <p>
+     * If an interpreter fails, the messages it added to the conversation are removed before the next interpreter is
+     * tried, so the conversation ends with the user message again. An interpreter that already changed something,
+     * e.g. with a tool call, throws an {@link UnrecoverableInterpretationException} instead, so its messages are kept
+     * and no other interpreter repeats the change.
      *
      * @param text text to interpret
      * @param interpreters candidate interpreters to try in sequence
@@ -100,8 +105,9 @@ public class InterpretationService {
             Collection<Tool> tools, @Nullable Locale locale, @Nullable String locationItem,
             @Nullable String baseSystemPrompt, ToolCaller caller) throws InterpretationException {
         checkTextLength(text);
+        int userMessageId;
         try {
-            conversation.addMessage(ConversationRole.USER, text);
+            userMessageId = conversation.addMessage(ConversationRole.USER, text);
         } catch (ConversationException e) {
             String errMsg = e.getMessage();
             throw new InterpretationException(
@@ -117,6 +123,9 @@ public class InterpretationService {
         InterpretationException exception = null;
 
         for (var interpreter : interpreters) {
+            if (exception != null) {
+                conversation.removeSinceMessage(userMessageId + 1);
+            }
             try {
                 String answer = interpreter.interpret(nullSafeLocale, context);
                 logger.debug("Interpretation result from interpreter '{}': {}", interpreter.getId(), answer);

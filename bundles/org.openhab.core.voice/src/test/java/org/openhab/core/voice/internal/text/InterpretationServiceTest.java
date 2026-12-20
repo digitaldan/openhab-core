@@ -21,6 +21,7 @@ import static org.mockito.Mockito.*;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -99,6 +100,48 @@ public class InterpretationServiceTest {
         assertEquals("hli2 answer", result);
         verify(hli1).interpret(eq(Locale.ENGLISH), any(InterpreterContext.class));
         verify(hli2).interpret(eq(Locale.ENGLISH), any(InterpreterContext.class));
+    }
+
+    @Test
+    public void interpretRemovesMessagesOfFailedInterpreterBeforeTryingTheNext() throws Exception {
+        Conversation realConversation = new Conversation("conv");
+        when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class))).thenAnswer(invocation -> {
+            InterpreterContext context = invocation.getArgument(1);
+            context.conversation().addMessage(ConversationRole.THINKING, "I should turn on the light.");
+            context.conversation().addMessage(ConversationRole.TOOL_CALL, "{\"tool\":\"t\",\"params\":{}}");
+            context.conversation().addMessage(ConversationRole.TOOL_RETURN, "Missing required input 'item'.");
+            throw new InterpretationException("hli1 failed");
+        });
+        when(hli2.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class))).thenAnswer(invocation -> {
+            InterpreterContext context = invocation.getArgument(1);
+            Conversation.Message last = Objects.requireNonNull(context.conversation().getLastMessage());
+            assertEquals(ConversationRole.USER, last.role());
+            return "hli2 answer";
+        });
+
+        assertEquals("hli2 answer", service.interpret("turn on light", List.of(hli1, hli2), realConversation, List.of(),
+                Locale.ENGLISH, null, "base", CALLER));
+        assertEquals(1, realConversation.getMessages().size());
+    }
+
+    @Test
+    public void interpretKeepsMessagesOfUnrecoverableInterpreter() throws Exception {
+        Conversation realConversation = new Conversation("conv");
+        when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class))).thenAnswer(invocation -> {
+            InterpreterContext context = invocation.getArgument(1);
+            context.conversation().addMessage(ConversationRole.TOOL_CALL, "{\"tool\":\"t\",\"params\":{}}");
+            context.conversation().addMessage(ConversationRole.TOOL_RETURN, "done");
+            throw new UnrecoverableInterpretationException("The model is not reachable.");
+        });
+
+        assertThrows(UnrecoverableInterpretationException.class, () -> service.interpret("turn on light",
+                List.of(hli1, hli2), realConversation, List.of(), Locale.ENGLISH, null, "base", CALLER));
+
+        verify(hli2, never()).interpret(any(Locale.class), any(InterpreterContext.class));
+        assertEquals(
+                List.of(ConversationRole.USER, ConversationRole.TOOL_CALL, ConversationRole.TOOL_RETURN,
+                        ConversationRole.OPENHAB),
+                realConversation.getMessages().stream().map(Conversation.Message::role).toList());
     }
 
     @Test
