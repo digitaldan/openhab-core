@@ -19,10 +19,18 @@ import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -57,6 +65,7 @@ import com.google.gson.GsonBuilder;
  * @author Michael Bock - Initial contribution
  * @author Gary Tse - Initial contribution
  * @author Gaël L'hopital - Added capability for custom deserializer
+ * @author Dan Cunningham - Added PKCE
  */
 @NonNullByDefault
 public class OAuthClientServiceImpl implements OAuthClientService {
@@ -64,6 +73,10 @@ public class OAuthClientServiceImpl implements OAuthClientService {
     public static final int DEFAULT_TOKEN_EXPIRES_IN_BUFFER_SECOND = 10;
 
     private static final String EXCEPTION_MESSAGE_CLOSED = "Client service is closed";
+    private static final Set<String> AUTHORIZATION_URL_PARAMETERS = Set.of("response_type", CLIENT_ID, STATE,
+            REDIRECT_URI, SCOPE, CODE_CHALLENGE, CODE_CHALLENGE_METHOD);
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    private static final Base64.Encoder BASE64_URL = Base64.getUrlEncoder().withoutPadding();
 
     private final transient Logger logger = LoggerFactory.getLogger(OAuthClientServiceImpl.class);
 
@@ -82,6 +95,8 @@ public class OAuthClientServiceImpl implements OAuthClientService {
 
     private @Nullable Fields extraAuthFields = null;
     private @Nullable OAuthConnectorRFC8628 oAuthConnectorRFC8628 = null;
+    // Kept in memory only, as it is a secret that is needed for a few minutes at most.
+    private volatile @Nullable String codeVerifier;
 
     private volatile boolean closed = false;
 
@@ -147,6 +162,39 @@ public class OAuthClientServiceImpl implements OAuthClientService {
     @Override
     public String getAuthorizationUrl(@Nullable String redirectURI, @Nullable String scope, @Nullable String state)
             throws OAuthException {
+        codeVerifier = null;
+        return createAuthorizationUrl(redirectURI, scope, state, Map.of());
+    }
+
+    @Override
+    public String getAuthorizationUrlWithPkce(@Nullable String redirectURI, @Nullable String scope,
+            @Nullable String state, Map<String, String> extraParameters) throws OAuthException {
+        for (String name : extraParameters.keySet()) {
+            if (AUTHORIZATION_URL_PARAMETERS.contains(name)) {
+                throw new IllegalArgumentException("The parameter " + name + " is already set");
+            }
+        }
+        byte[] random = new byte[32];
+        SECURE_RANDOM.nextBytes(random);
+        String verifier = BASE64_URL.encodeToString(random);
+        String challenge;
+        try {
+            challenge = BASE64_URL.encodeToString(
+                    MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new OAuthException("SHA-256 is not available", e);
+        }
+        Map<String, String> parameters = new LinkedHashMap<>();
+        parameters.put(CODE_CHALLENGE, challenge);
+        parameters.put(CODE_CHALLENGE_METHOD, "S256");
+        parameters.putAll(extraParameters);
+        String url = createAuthorizationUrl(redirectURI, scope, state, parameters);
+        codeVerifier = verifier;
+        return url;
+    }
+
+    private String createAuthorizationUrl(@Nullable String redirectURI, @Nullable String scope, @Nullable String state,
+            Map<String, String> extraParameters) throws OAuthException {
         if (state == null) {
             persistedParams.state = createNewState();
         } else {
@@ -167,8 +215,8 @@ public class OAuthClientServiceImpl implements OAuthClientService {
         GsonBuilder gsonBuilder = this.gsonBuilder;
         OAuthConnector connector = gsonBuilder == null ? new OAuthConnector(httpClientFactory, extraAuthFields)
                 : new OAuthConnector(httpClientFactory, extraAuthFields, gsonBuilder);
-        return connector.getAuthorizationUrl(authorizationUrl, clientId, redirectURI, persistedParams.state,
-                scopeToUse);
+        return connector.getAuthorizationUrl(authorizationUrl, clientId, redirectURI, persistedParams.state, scopeToUse,
+                extraParameters);
     }
 
     @Override
@@ -226,7 +274,7 @@ public class OAuthClientServiceImpl implements OAuthClientService {
                 : new OAuthConnector(httpClientFactory, extraAuthFields, gsonBuilder);
         AccessTokenResponse accessTokenResponse = connector.grantTypeAuthorizationCode(tokenUrl, authorizationCode,
                 clientId, persistedParams.clientSecret, redirectURI,
-                Boolean.TRUE.equals(persistedParams.supportsBasicAuth));
+                Boolean.TRUE.equals(persistedParams.supportsBasicAuth), codeVerifier);
 
         // store it
         storeHandler.saveAccessTokenResponse(handle, accessTokenResponse);
@@ -475,6 +523,7 @@ public class OAuthClientServiceImpl implements OAuthClientService {
                 httpClientFactory, gsonBuilder);
         clientService.persistedParams = persistedParams;
         clientService.storeHandler = storeHandler;
+        clientService.codeVerifier = codeVerifier;
 
         storeHandler.savePersistedParams(handle, clientService.persistedParams);
 

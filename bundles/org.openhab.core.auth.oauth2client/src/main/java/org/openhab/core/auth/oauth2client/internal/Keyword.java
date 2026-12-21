@@ -39,4 +39,9 @@ public interface Keyword {
     String CODE = "code"; // https://tools.ietf.org/html/rfc6749#section-4.1
 
     String STATE = "state"; // https://tools.ietf.org/html/rfc6749#section-4.1
+
+    // https://datatracker.ietf.org/doc/html/rfc7636#section-4
+    String CODE_CHALLENGE = "code_challenge";
+    String CODE_CHALLENGE_METHOD = "code_challenge_method";
+    String CODE_VERIFIER = "code_verifier";
 }

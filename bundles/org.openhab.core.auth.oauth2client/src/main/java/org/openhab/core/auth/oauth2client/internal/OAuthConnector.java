@@ -17,6 +17,7 @@ import static org.openhab.core.auth.oauth2client.internal.Keyword.CLIENT_CREDENT
 import static org.openhab.core.auth.oauth2client.internal.Keyword.CLIENT_ID;
 import static org.openhab.core.auth.oauth2client.internal.Keyword.CLIENT_SECRET;
 import static org.openhab.core.auth.oauth2client.internal.Keyword.CODE;
+import static org.openhab.core.auth.oauth2client.internal.Keyword.CODE_VERIFIER;
 import static org.openhab.core.auth.oauth2client.internal.Keyword.GRANT_TYPE;
 import static org.openhab.core.auth.oauth2client.internal.Keyword.PASSWORD;
 import static org.openhab.core.auth.oauth2client.internal.Keyword.REDIRECT_URI;
@@ -32,6 +33,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.Base64;
+import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -155,6 +157,24 @@ public class OAuthConnector {
      */
     public String getAuthorizationUrl(String authorizationEndpoint, String clientId, @Nullable String redirectURI,
             @Nullable String state, @Nullable String scope) {
+        return getAuthorizationUrl(authorizationEndpoint, clientId, redirectURI, state, scope, Map.of());
+    }
+
+    /**
+     * Authorization Code Grant, with further query parameters
+     *
+     * @param authorizationEndpoint The end point of the authorization provider that performs authorization of the
+     *            resource owner
+     * @param clientId Client identifier (will be URL-encoded)
+     * @param redirectURI RFC 6749 section 3.1.2 (will be URL-encoded)
+     * @param state Recommended to enhance security (will be URL-encoded)
+     * @param scope Optional space separated list of scope (will be URL-encoded)
+     * @param extraParameters Further query parameters, added in iteration order (will be URL-encoded)
+     *
+     * @return A URL based on the authorizationEndpoint, with query parameters added.
+     */
+    public String getAuthorizationUrl(String authorizationEndpoint, String clientId, @Nullable String redirectURI,
+            @Nullable String state, @Nullable String scope, Map<String, String> extraParameters) {
         StringBuilder authorizationUrl = new StringBuilder(authorizationEndpoint);
 
         if (authorizationUrl.indexOf("?") == -1) {
@@ -174,6 +194,9 @@ public class OAuthConnector {
         if (scope != null) {
             authorizationUrl.append("&scope=").append(URLEncoder.encode(scope, StandardCharsets.UTF_8));
         }
+        extraParameters.forEach(
+                (name, value) -> authorizationUrl.append('&').append(URLEncoder.encode(name, StandardCharsets.UTF_8))
+                        .append('=').append(URLEncoder.encode(value, StandardCharsets.UTF_8)));
 
         return authorizationUrl.toString();
     }
@@ -269,12 +292,44 @@ public class OAuthConnector {
     public AccessTokenResponse grantTypeAuthorizationCode(String tokenUrl, String authorizationCode, String clientId,
             @Nullable String clientSecret, @Nullable String redirectUrl, boolean supportsBasicAuth)
             throws OAuthResponseException, OAuthException, IOException {
+        return grantTypeAuthorizationCode(tokenUrl, authorizationCode, clientId, clientSecret, redirectUrl,
+                supportsBasicAuth, null);
+    }
+
+    /**
+     * Authorization Code Grant - part (E), with the code verifier of PKCE
+     *
+     * @see <a href="https://datatracker.ietf.org/doc/html/rfc7636#section-4.5">rfc7636 section-4.5</a>
+     *
+     * @param tokenUrl URL of the oauth provider that accepts access token requests.
+     * @param authorizationCode to be used to trade with the oauth provider for access token
+     * @param clientId The client identifier issued to the client during the registration process
+     * @param clientSecret The client secret. The client MAY omit the parameter if the client secret is an empty string.
+     * @param redirectUrl is the http request parameter which tells the oauth provider the URI to redirect the
+     *            user-agent. This may/ may not be present as per agreement with the oauth provider.
+     * @param supportsBasicAuth Determines whether the oauth client should use HTTP Authorization header to the oauth
+     *            provider
+     * @param codeVerifier The code verifier whose challenge was sent in the authorization request, or null if PKCE
+     *            was not used
+     * @return Access Token
+     * @throws IOException IO/ network exceptions
+     * @throws OAuthException Other exceptions
+     * @throws OAuthResponseException Error codes given by authorization provider, as in RFC 6749 section 5.2 Error
+     *             Response
+     */
+    public AccessTokenResponse grantTypeAuthorizationCode(String tokenUrl, String authorizationCode, String clientId,
+            @Nullable String clientSecret, @Nullable String redirectUrl, boolean supportsBasicAuth,
+            @Nullable String codeVerifier) throws OAuthResponseException, OAuthException, IOException {
         HttpClient httpClient = null;
         try {
             httpClient = createHttpClient(tokenUrl);
             Request request = getMethod(httpClient, tokenUrl);
             Fields fields = initFields(GRANT_TYPE, AUTHORIZATION_CODE, CODE, authorizationCode, REDIRECT_URI,
                     redirectUrl);
+            // Added here rather than in initFields, which logs the values.
+            if (codeVerifier != null) {
+                fields.put(CODE_VERIFIER, codeVerifier);
+            }
 
             setAuthentication(clientId, clientSecret, request, fields, supportsBasicAuth);
             return doRequest(AUTHORIZATION_CODE, httpClient, request, fields);
