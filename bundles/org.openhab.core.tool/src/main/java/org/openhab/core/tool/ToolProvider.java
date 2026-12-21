@@ -20,7 +20,7 @@ import org.openhab.core.common.registry.Provider;
  * tools of an MCP server. Tools that never change can be registered as {@link Tool} services instead.
  *
  * @author Dan Cunningham - Initial contribution
- * @since 5.3.0
+ * @since 5.4.0
  */
 @NonNullByDefault
 public interface ToolProvider extends Provider<Tool> {

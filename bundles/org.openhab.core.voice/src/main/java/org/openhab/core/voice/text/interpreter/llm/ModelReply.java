@@ -21,7 +21,7 @@ import org.eclipse.jdt.annotation.Nullable;
  * The reply of a {@link ChatModel}.
  *
  * @author Dan Cunningham - Initial contribution
- * @since 5.3.0
+ * @since 5.4.0
  *
  * @param text the answer for the user, or {@code null} if the model only requested tool calls
  * @param toolCalls the requested tool calls, empty if none

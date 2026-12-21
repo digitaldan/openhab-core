@@ -21,7 +21,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
  * or an Item is read-only.
  *
  * @author Dan Cunningham - Initial contribution
- * @since 5.3.0
+ * @since 5.4.0
  */
 @NonNullByDefault
 public class UnrecoverableToolException extends ToolException {

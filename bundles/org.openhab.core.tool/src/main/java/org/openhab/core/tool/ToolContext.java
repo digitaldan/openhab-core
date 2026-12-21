@@ -21,7 +21,7 @@ import org.eclipse.jdt.annotation.Nullable;
  * The {@link ToolContext} record holds the details of a {@link Tool} call other than its inputs.
  *
  * @author Dan Cunningham - Initial contribution
- * @since 5.3.0
+ * @since 5.4.0
  *
  * @param caller the caller
  * @param locale the locale of the request, or {@code null} for the default locale

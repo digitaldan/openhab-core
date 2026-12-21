@@ -25,7 +25,7 @@ import com.google.gson.JsonSyntaxException;
  *
  * @author Florian Hotze - Initial contribution
  * @author Dan Cunningham - Replace LLMToolCall with a record
- * @since 5.3.0
+ * @since 5.4.0
  *
  * @param tool the UID of the {@link org.openhab.core.tool.Tool}
  * @param params the input values, keyed by input name

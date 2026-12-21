@@ -18,7 +18,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
  * The {@link ToolSource} enum defines the source of a {@link Tool} call.
  *
  * @author Dan Cunningham - Initial contribution
- * @since 5.3.0
+ * @since 5.4.0
  */
 @NonNullByDefault
 public enum ToolSource {

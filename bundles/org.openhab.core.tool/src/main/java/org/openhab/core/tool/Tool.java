@@ -30,7 +30,7 @@ import org.openhab.core.common.registry.Identifiable;
  * {@link ToolExecutor}, which validates the inputs and checks {@link ToolPermissions} before calling {@link #call}.
  *
  * @author Dan Cunningham - Initial contribution
- * @since 5.3.0
+ * @since 5.4.0
  */
 @NonNullByDefault
 public interface Tool extends Identifiable<String> {

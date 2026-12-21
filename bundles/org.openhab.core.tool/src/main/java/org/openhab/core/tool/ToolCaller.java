@@ -22,7 +22,7 @@ import org.openhab.core.auth.Role;
  * The {@link ToolCaller} record identifies the caller of a {@link Tool}.
  *
  * @author Dan Cunningham - Initial contribution
- * @since 5.3.0
+ * @since 5.4.0
  *
  * @param source the source of the call
  * @param user the name of the authenticated user, or {@code null} if there is none, e.g. in a voice dialog

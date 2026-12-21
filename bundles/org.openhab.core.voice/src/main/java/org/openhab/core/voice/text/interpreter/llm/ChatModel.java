@@ -19,7 +19,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
  * {@link ToolLoop}. The tool loop handles tool calls, permission checks and the conversation.
  *
  * @author Dan Cunningham - Initial contribution
- * @since 5.3.0
+ * @since 5.4.0
  */
 @NonNullByDefault
 public interface ChatModel {

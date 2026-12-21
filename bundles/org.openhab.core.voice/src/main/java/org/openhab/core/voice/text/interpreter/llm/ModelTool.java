@@ -20,7 +20,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
  * A tool as offered to a model. It is created by the {@link ToolLoop} from a {@link org.openhab.core.tool.Tool}.
  *
  * @author Dan Cunningham - Initial contribution
- * @since 5.3.0
+ * @since 5.4.0
  *
  * @param name the tool name, containing only letters, digits, {@code _} and {@code -}, see
  *            {@link org.openhab.core.tool.ToolNames}

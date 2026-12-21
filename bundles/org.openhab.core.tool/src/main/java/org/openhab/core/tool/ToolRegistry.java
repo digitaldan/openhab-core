@@ -23,7 +23,7 @@ import org.openhab.core.common.registry.Registry;
  * {@link ToolProvider}s.
  *
  * @author Dan Cunningham - Initial contribution
- * @since 5.3.0
+ * @since 5.4.0
  */
 @NonNullByDefault
 public interface ToolRegistry extends Registry<Tool, String> {

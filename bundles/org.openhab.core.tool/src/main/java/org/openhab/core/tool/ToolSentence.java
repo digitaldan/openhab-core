@@ -38,7 +38,7 @@ import org.eclipse.jdt.annotation.Nullable;
  * brackets are optional.
  *
  * @author Dan Cunningham - Initial contribution
- * @since 5.3.0
+ * @since 5.4.0
  */
 @NonNullByDefault
 public final class ToolSentence {

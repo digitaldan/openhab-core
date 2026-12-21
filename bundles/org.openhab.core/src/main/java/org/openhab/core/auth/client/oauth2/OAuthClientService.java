@@ -130,7 +130,7 @@ public interface OAuthClientService extends AutoCloseable {
      * @return the authorization URL
      * @throws OAuthException if authorizationUrl or clientId were not previously provided (null)
      * @throws IllegalArgumentException if an extra parameter repeats a parameter that this method adds
-     * @since 5.3.0
+     * @since 5.4.0
      */
     String getAuthorizationUrlWithPkce(@Nullable String redirectURI, @Nullable String scope, @Nullable String state,
             Map<String, String> extraParameters) throws OAuthException;

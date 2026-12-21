@@ -21,7 +21,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
  * A request to a {@link ChatModel}.
  *
  * @author Dan Cunningham - Initial contribution
- * @since 5.3.0
+ * @since 5.4.0
  *
  * @param systemPrompt the system prompt, empty if none
  * @param messages the conversation so far, oldest first

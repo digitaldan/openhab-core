@@ -33,7 +33,7 @@ import org.openhab.core.voice.text.UnrecoverableInterpretationException;
  * {@link InterpreterContext#canReply()}, the call is not made and the answer says that it must be confirmed.
  *
  * @author Dan Cunningham - Initial contribution
- * @since 5.3.0
+ * @since 5.4.0
  */
 @NonNullByDefault
 public interface ToolLoop {

@@ -149,7 +149,7 @@ public interface ModuleHandlerCallback {
      *         rule context, including possible return values. Cancelling it before the run starts skips the run.
      * @throws UnsupportedOperationException If asynchronous execution isn't supported by the {@link RuleManager}
      *             implementation.
-     * @since 5.3.0
+     * @since 5.4.0
      *
      * @implNote The default implementation throws an {@link UnsupportedOperationException}.
      */

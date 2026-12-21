@@ -28,7 +28,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
  * {@code org.openhab.core.voice.security.ItemPermissionResolver}, as only the tool knows which Items a call uses.
  *
  * @author Dan Cunningham - Initial contribution
- * @since 5.3.0
+ * @since 5.4.0
  */
 @NonNullByDefault
 public interface ToolPermissions {

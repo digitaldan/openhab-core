@@ -36,7 +36,7 @@ import org.eclipse.jdt.annotation.Nullable;
  * Errors are not thrown but returned as an {@link Outcome}.
  *
  * @author Dan Cunningham - Initial contribution
- * @since 5.3.0
+ * @since 5.4.0
  */
 @NonNullByDefault
 public interface ToolExecutor {

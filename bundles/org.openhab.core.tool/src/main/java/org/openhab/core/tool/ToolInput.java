@@ -21,7 +21,7 @@ import org.eclipse.jdt.annotation.Nullable;
  * The {@link ToolInput} record describes an input of a {@link Tool}.
  *
  * @author Dan Cunningham - Initial contribution
- * @since 5.3.0
+ * @since 5.4.0
  *
  * @param name the name of the input
  * @param type the type of the input

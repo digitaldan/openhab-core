@@ -25,7 +25,7 @@ import org.eclipse.jdt.annotation.Nullable;
  * @param error the first error of the run, or {@code null} if there was none
  *
  * @author Dan Cunningham - Initial contribution
- * @since 5.3.0
+ * @since 5.4.0
  */
 @NonNullByDefault
 public record RuleRunResult(Outcome outcome, Map<String, @Nullable Object> context, @Nullable Throwable error) {

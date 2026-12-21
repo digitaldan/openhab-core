@@ -22,7 +22,7 @@ import org.eclipse.jdt.annotation.Nullable;
  * {@code toolCall} output of the trigger, and uses it to reply to the call or to decline it.
  *
  * @author Dan Cunningham - Initial contribution
- * @since 5.3.0
+ * @since 5.4.0
  */
 @NonNullByDefault
 public class RuleToolCall {

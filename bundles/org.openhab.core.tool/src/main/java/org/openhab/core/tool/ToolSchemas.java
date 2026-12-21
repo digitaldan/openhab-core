@@ -26,7 +26,7 @@ import org.eclipse.jdt.annotation.Nullable;
  * represented as plain maps and lists; JSON serialization is left to the caller.
  *
  * @author Dan Cunningham - Initial contribution
- * @since 5.3.0
+ * @since 5.4.0
  */
 @NonNullByDefault
 public final class ToolSchemas {
