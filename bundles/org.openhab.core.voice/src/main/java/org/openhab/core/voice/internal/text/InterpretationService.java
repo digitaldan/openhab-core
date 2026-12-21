@@ -121,7 +121,7 @@ public class InterpretationService {
 
         Locale nullSafeLocale = locale != null ? locale : localeProvider.getLocale();
         SystemPromptEnricher.EnrichedPrompt enriched = systemPromptEnricher.enrich(baseSystemPrompt,
-                toolSelection.select(toolUids, caller), nullSafeLocale);
+                toolSelection.select(toolUids, caller), nullSafeLocale, locationItem);
 
         InterpreterContext context = new InterpreterContext(conversation, enriched.tools(), locationItem,
                 enriched.systemPrompt(), caller, canReply);

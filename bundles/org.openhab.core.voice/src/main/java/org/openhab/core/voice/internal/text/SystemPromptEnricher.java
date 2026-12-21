@@ -12,6 +12,7 @@
  */
 package org.openhab.core.voice.internal.text;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
@@ -82,9 +83,11 @@ public class SystemPromptEnricher {
      * @param baseSystemPrompt the base system prompt
      * @param tools the requested tools
      * @param locale the locale to use
+     * @param locationItem the name of the location item the request comes from, or {@code null} if unknown
      * @return the enriched system prompt and the tools to offer with it
      */
-    public EnrichedPrompt enrich(@Nullable String baseSystemPrompt, Collection<Tool> tools, @Nullable Locale locale) {
+    public EnrichedPrompt enrich(@Nullable String baseSystemPrompt, Collection<Tool> tools, @Nullable Locale locale,
+            @Nullable String locationItem) {
         boolean semanticOnly = voiceServiceResolver.getConfiguration().isPromptLimitedToSemanticModel()
                 && tools.stream().anyMatch(SystemPromptEnricher::isFindItemsTool);
         List<Item> promptItems = itemRegistry.getItems().stream().filter(itemPermissionResolver::isAccessible)
@@ -100,14 +103,32 @@ public class SystemPromptEnricher {
                     + "\" tool to search for it before saying it doesn't exist.";
             itemsSection = itemsSection.isEmpty() ? hint : hint + "\n\n" + itemsSection;
         }
-        if (itemsSection.isEmpty()) {
+        String locationSection = locationSection(locationItem);
+        if (itemsSection.isEmpty() && locationSection == null) {
             return new EnrichedPrompt(baseSystemPrompt, offeredTools);
         }
-        itemsSection = itemsSection.trim() + "\n\n" + createLanguageGuidance(locale);
 
-        return new EnrichedPrompt(baseSystemPrompt != null && !baseSystemPrompt.isBlank()
-                ? baseSystemPrompt.trim() + "\n\n" + itemsSection
-                : itemsSection, offeredTools);
+        List<String> sections = new ArrayList<>();
+        if (baseSystemPrompt != null && !baseSystemPrompt.isBlank()) {
+            sections.add(baseSystemPrompt.trim());
+        }
+        if (locationSection != null) {
+            sections.add(locationSection);
+        }
+        if (!itemsSection.isEmpty()) {
+            sections.add(itemsSection.trim() + "\n\n" + createLanguageGuidance(locale));
+        }
+        return new EnrichedPrompt(String.join("\n\n", sections), offeredTools);
+    }
+
+    private @Nullable String locationSection(@Nullable String locationItem) {
+        if (locationItem == null || locationItem.isBlank()) {
+            return null;
+        }
+        Item item = itemRegistry.get(locationItem);
+        String label = item != null && itemPermissionResolver.isAccessible(item) ? item.getLabel() : null;
+        return "The request comes from the location " + (label == null || label.isBlank() ? "item " + locationItem
+                : "\"" + label + "\" (item " + locationItem + ")") + ".";
     }
 
     /**

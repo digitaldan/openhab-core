@@ -100,7 +100,7 @@ public class DialogProcessorTest {
         when(localeProvider.getLocale()).thenReturn(Locale.ENGLISH);
 
         SystemPromptEnricher systemPromptEnricher = mock(SystemPromptEnricher.class);
-        when(systemPromptEnricher.enrich(any(), any(), any()))
+        when(systemPromptEnricher.enrich(any(), any(), any(), any()))
                 .thenAnswer(invocation -> new SystemPromptEnricher.EnrichedPrompt(invocation.getArgument(0),
                         invocation.getArgument(1)));
 

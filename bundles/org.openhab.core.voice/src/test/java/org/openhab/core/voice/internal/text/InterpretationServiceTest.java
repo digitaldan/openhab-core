@@ -67,7 +67,7 @@ public class InterpretationServiceTest {
         when(localeProvider.getLocale()).thenReturn(Locale.ENGLISH);
 
         systemPromptEnricher = mock(SystemPromptEnricher.class);
-        when(systemPromptEnricher.enrich(any(), any(), any()))
+        when(systemPromptEnricher.enrich(any(), any(), any(), any()))
                 .thenAnswer(invocation -> new SystemPromptEnricher.EnrichedPrompt(invocation.getArgument(0),
                         invocation.getArgument(1)));
 
@@ -238,14 +238,14 @@ public class InterpretationServiceTest {
 
     @Test
     public void interpretEnrichesSystemPromptAndPassesToContext() throws Exception {
-        when(systemPromptEnricher.enrich(eq("base prompt"), any(), eq(Locale.ENGLISH)))
+        when(systemPromptEnricher.enrich(eq("base prompt"), any(), eq(Locale.ENGLISH), any()))
                 .thenReturn(new SystemPromptEnricher.EnrichedPrompt("enriched prompt", List.of()));
         when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class))).thenReturn("success answer");
 
         service.interpret("turn on light", List.of(hli1), conversation, List.of(), Locale.ENGLISH, null, "base prompt",
                 CALLER, true);
 
-        verify(systemPromptEnricher).enrich("base prompt", List.of(), Locale.ENGLISH);
+        verify(systemPromptEnricher).enrich(eq("base prompt"), eq(List.of()), eq(Locale.ENGLISH), any());
         verify(hli1).interpret(eq(Locale.ENGLISH),
                 argThat((InterpreterContext ctx) -> "enriched prompt".equals(ctx.systemPrompt())));
     }
