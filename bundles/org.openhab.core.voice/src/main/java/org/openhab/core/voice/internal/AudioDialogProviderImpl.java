@@ -22,7 +22,6 @@ import org.openhab.core.audio.AudioFormat;
 import org.openhab.core.audio.AudioSink;
 import org.openhab.core.audio.AudioSource;
 import org.openhab.core.audio.AudioStream;
-import org.openhab.core.tool.ToolRegistry;
 import org.openhab.core.voice.VoiceManager;
 import org.openhab.core.voice.dialog.trigger.BasicDTService;
 import org.openhab.core.voice.dialog.trigger.DTListener;
@@ -48,12 +47,10 @@ import org.osgi.service.component.annotations.Reference;
 @NonNullByDefault
 public class AudioDialogProviderImpl implements AudioDialogProvider {
     private final VoiceManager voiceManager;
-    private final ToolRegistry toolRegistry;
 
     @Activate
-    public AudioDialogProviderImpl(@Reference VoiceManager voiceManager, @Reference ToolRegistry toolRegistry) {
+    public AudioDialogProviderImpl(@Reference VoiceManager voiceManager) {
         this.voiceManager = voiceManager;
-        this.toolRegistry = toolRegistry;
     }
 
     @Override
@@ -73,7 +70,6 @@ public class AudioDialogProviderImpl implements AudioDialogProvider {
                         .withLocationItem(locationItem) //
                         .withListeningItem(listeningItem) //
                         .withDT(dt) //
-                        .withTools(toolRegistry.getAll()) //
                         .build() //
         );
         if (triggerHandle == null) {

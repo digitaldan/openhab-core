@@ -29,7 +29,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openhab.core.auth.Role;
 import org.openhab.core.i18n.LocaleProvider;
+import org.openhab.core.tool.Tool;
 import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolRegistry;
 import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.internal.VoiceConfigurationConstants;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
@@ -51,6 +53,7 @@ public class InterpretationServiceTest {
 
     private @NonNullByDefault({}) InterpretationService service;
     private @NonNullByDefault({}) SystemPromptEnricher systemPromptEnricher;
+    private final ToolRegistry toolRegistry = mock(ToolRegistry.class);
 
     private @NonNullByDefault({}) Conversation conversation;
     private @NonNullByDefault({}) HumanLanguageInterpreter hli1;
@@ -66,7 +69,7 @@ public class InterpretationServiceTest {
                 .thenAnswer(invocation -> new SystemPromptEnricher.EnrichedPrompt(invocation.getArgument(0),
                         invocation.getArgument(1)));
 
-        service = new InterpretationService(localeProvider, systemPromptEnricher, Map.of());
+        service = new InterpretationService(localeProvider, systemPromptEnricher, toolRegistry, Map.of());
 
         conversation = mock(Conversation.class);
         hli1 = mock(HumanLanguageInterpreter.class);
@@ -180,6 +183,46 @@ public class InterpretationServiceTest {
     }
 
     @Test
+    public void interpretOffersAllToolsTheCallerMayUseForTheWildcard() throws Exception {
+        Tool light = tool("light");
+        Tool radio = tool("radio");
+        when(toolRegistry.getTools(CALLER, Set.of())).thenReturn(List.of(light, radio));
+        when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class))).thenReturn("success answer");
+
+        service.interpret("turn on light", List.of(hli1), conversation, List.of("*"), Locale.ENGLISH, null, "base",
+                CALLER);
+
+        verify(hli1).interpret(eq(Locale.ENGLISH),
+                argThat((InterpreterContext ctx) -> List.of(light, radio).equals(ctx.tools())));
+    }
+
+    @Test
+    public void interpretOffersNoToolsForAnEmptySelection() throws Exception {
+        Tool light = tool("light");
+        when(toolRegistry.getTools(CALLER, Set.of())).thenReturn(List.of(light));
+        when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class))).thenReturn("success answer");
+
+        service.interpret("turn on light", List.of(hli1), conversation, List.of(), Locale.ENGLISH, null, "base",
+                CALLER);
+
+        verify(hli1).interpret(eq(Locale.ENGLISH), argThat((InterpreterContext ctx) -> ctx.tools().isEmpty()));
+    }
+
+    @Test
+    public void interpretOffersTheSelectedToolsTheCallerMayUse() throws Exception {
+        Tool light = tool("light");
+        Tool radio = tool("radio");
+        when(toolRegistry.getTools(CALLER, Set.of())).thenReturn(List.of(light, radio));
+        when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class))).thenReturn("success answer");
+
+        service.interpret("turn on light", List.of(hli1), conversation, List.of("radio", "admin-tool"), Locale.ENGLISH,
+                null, "base", CALLER);
+
+        verify(hli1).interpret(eq(Locale.ENGLISH),
+                argThat((InterpreterContext ctx) -> List.of(radio).equals(ctx.tools())));
+    }
+
+    @Test
     public void interpretEnrichesSystemPromptAndPassesToContext() throws Exception {
         when(systemPromptEnricher.enrich(eq("base prompt"), any(), eq(Locale.ENGLISH)))
                 .thenReturn(new SystemPromptEnricher.EnrichedPrompt("enriched prompt", List.of()));
@@ -219,7 +262,7 @@ public class InterpretationServiceTest {
     public void maxTextLengthIsTakenFromConfigurationAndUpdated() throws Exception {
         when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class))).thenReturn("success answer");
         LocaleProvider localeProvider = mock(LocaleProvider.class);
-        service = new InterpretationService(localeProvider, systemPromptEnricher,
+        service = new InterpretationService(localeProvider, systemPromptEnricher, toolRegistry,
                 Map.of(VoiceConfigurationConstants.CONFIG_MAX_USER_TEXT_LENGTH, "2000"));
 
         service.checkTextLength("a".repeat(2000));
@@ -239,5 +282,11 @@ public class InterpretationServiceTest {
         service.checkTextLength("a".repeat(VoiceConfigurationConstants.MIN_MAX_USER_TEXT_LENGTH));
         assertThrows(InterpretationException.class,
                 () -> service.checkTextLength("a".repeat(VoiceConfigurationConstants.MIN_MAX_USER_TEXT_LENGTH + 1)));
+    }
+
+    private static Tool tool(String uid) {
+        Tool tool = mock(Tool.class);
+        when(tool.getUID()).thenReturn(uid);
+        return tool;
     }
 }

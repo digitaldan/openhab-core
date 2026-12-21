@@ -62,7 +62,7 @@ public class DialogRegistration {
      */
     public @Nullable String conversationId;
     /**
-     * List of LLM tools
+     * List of tool UIDs offered in the dialog, containing {@code *} for all tools the dialog may use, or empty for none
      */
     public List<String> llmToolIds = List.of();
     /**

@@ -28,7 +28,6 @@ import org.openhab.core.audio.AudioStream;
 import org.openhab.core.config.core.ConfigurableService;
 import org.openhab.core.i18n.LocaleProvider;
 import org.openhab.core.library.types.PercentType;
-import org.openhab.core.tool.ToolRegistry;
 import org.openhab.core.voice.VoiceManager;
 import org.openhab.core.voice.dialog.DialogContext;
 import org.openhab.core.voice.dialog.DialogRegistration;
@@ -79,7 +78,6 @@ public class VoiceManagerImpl implements VoiceManager {
 
     private final LocaleProvider localeProvider;
     private final AudioManager audioManager;
-    private final ToolRegistry toolRegistry;
     private final ConversationManager conversationManager;
     private final AudioTranscriber audioTranscriber;
     private final InterpretationService interpretationService;
@@ -89,7 +87,7 @@ public class VoiceManagerImpl implements VoiceManager {
 
     @Activate
     public VoiceManagerImpl(final @Reference LocaleProvider localeProvider, final @Reference AudioManager audioManager,
-            final @Reference ToolRegistry toolRegistry, final @Reference ConversationManager conversationManager,
+            final @Reference ConversationManager conversationManager,
             final @Reference AudioTranscriber audioTranscriber,
             final @Reference InterpretationService interpretationService,
             final @Reference SpeechSynthesizer speechSynthesizer, final @Reference DialogManager dialogManager,
@@ -97,7 +95,6 @@ public class VoiceManagerImpl implements VoiceManager {
         this.localeProvider = localeProvider;
         this.audioManager = audioManager;
         this.conversationManager = conversationManager;
-        this.toolRegistry = toolRegistry;
         this.audioTranscriber = audioTranscriber;
         this.interpretationService = interpretationService;
         this.speechSynthesizer = speechSynthesizer;
@@ -245,7 +242,7 @@ public class VoiceManagerImpl implements VoiceManager {
                         e);
             }
             return interpretationService.interpret(text, interpreters, conversation,
-                    new ToolSelection(toolRegistry).select(nullSafeArgs.toolIdList()), locale, locationItem,
+                    ToolSelection.parse(nullSafeArgs.toolIdList()), locale, locationItem,
                     voiceServiceResolver.getConfiguration().getSystemPrompt(), nullSafeArgs.caller());
         }
 

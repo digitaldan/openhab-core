@@ -25,6 +25,8 @@ import org.openhab.core.tool.ToolSource;
  * @author Miguel Álvarez Díez - Initial contribution
  * @author Dan Cunningham - Add caller
  *
+ * @param toolIdList comma separated UIDs of the tools to offer, {@code *} for all tools the caller may use, or empty
+ *            for none
  * @param caller the caller of the request, used to check the permissions of tool calls
  */
 @NonNullByDefault

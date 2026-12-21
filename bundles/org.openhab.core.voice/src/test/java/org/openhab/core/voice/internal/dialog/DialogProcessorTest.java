@@ -45,7 +45,9 @@ import org.mockito.InOrder;
 import org.openhab.core.audio.AudioSink;
 import org.openhab.core.audio.AudioSource;
 import org.openhab.core.i18n.LocaleProvider;
+import org.openhab.core.tool.Tool;
 import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolRegistry;
 import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.dialog.DialogContext;
 import org.openhab.core.voice.dialog.trigger.DTErrorEvent;
@@ -87,6 +89,7 @@ public class DialogProcessorTest {
     private final VoiceI18nProvider i18nProvider = mock(VoiceI18nProvider.class);
     private final DialogProcessor.DialogEventListener eventListener = mock(DialogProcessor.DialogEventListener.class);
     private final ScheduledExecutorService scheduler = mock(ScheduledExecutorService.class);
+    private final ToolRegistry toolRegistry = mock(ToolRegistry.class);
 
     @BeforeEach
     public void setUp() {
@@ -98,7 +101,7 @@ public class DialogProcessorTest {
                 .thenAnswer(invocation -> new SystemPromptEnricher.EnrichedPrompt(invocation.getArgument(0),
                         invocation.getArgument(1)));
 
-        interpretationService = new InterpretationService(localeProvider, systemPromptEnricher, Map.of());
+        interpretationService = new InterpretationService(localeProvider, systemPromptEnricher, toolRegistry, Map.of());
         when(eventListener.onAcquireGroup(any())).thenReturn(true);
         when(eventListener.shouldSpeakRecognitionErrors(any())).thenReturn(true);
         when(eventListener.getFollowUpLimit(any())).thenReturn(1);
@@ -201,6 +204,38 @@ public class DialogProcessorTest {
                 .anonymous(ToolSource.MODEL, "kitchen-mic").equals(ctx.caller())));
         verify(speechSynthesizer, times(1)).say(eq("success answer"), eq(context.tts()), eq(context.voice()),
                 eq(context.sink()), eq(null));
+    }
+
+    @Test
+    public void dialogSeesToolsAddedAndRemovedWhileItRuns() throws STTException, InterpretationException {
+        Tool light = mock(Tool.class);
+        when(light.getUID()).thenReturn("light");
+        Tool radio = mock(Tool.class);
+        when(radio.getUID()).thenReturn("radio");
+        when(toolRegistry.getTools(any(), any())).thenReturn(List.of(light)).thenReturn(List.of(light, radio))
+                .thenReturn(List.of(radio));
+        List<List<String>> offered = new ArrayList<>();
+        HumanLanguageInterpreter hli = mock(HumanLanguageInterpreter.class);
+        when(hli.interpret(any(Locale.class), any(InterpreterContext.class))).thenAnswer(invocation -> {
+            InterpreterContext interpreterContext = invocation.getArgument(1);
+            offered.add(interpreterContext.tools().stream().map(Tool::getUID).toList());
+            return "answer";
+        });
+        DialogContext context = createTestContext(List.of(hli));
+        DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
+                speechSynthesizer, i18nProvider, eventListener);
+        processor.start();
+
+        ArgumentCaptor<STTListener> sttListenerCaptor = ArgumentCaptor.forClass(STTListener.class);
+        for (int i = 1; i <= 3; i++) {
+            processor.startSimpleDialog();
+            verify(audioDriver, times(i)).startRecognition(sttListenerCaptor.capture());
+            sttListenerCaptor.getValue().sttEventReceived(new SpeechRecognitionEvent("command " + i, 1.0f));
+        }
+
+        assertEquals(List.of(List.of("light"), List.of("light", "radio"), List.of("radio")), offered);
+        assertEquals(DialogProcessor.DialogState.WAITING_FOR_TRIGGER, processor.getState());
+        verify(eventListener, never()).onDialogStopped(context);
     }
 
     @Test

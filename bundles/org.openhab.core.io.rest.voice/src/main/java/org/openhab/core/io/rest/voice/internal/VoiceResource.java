@@ -211,7 +211,7 @@ public class VoiceResource implements RESTResource {
             @QueryParam("conversation") @Parameter(description = "Conversation id, if not blank it must match "
                     + ConversationManager.CONVERSATION_ID_REGEX
                     + "; if absent or blank, the conversation is not persisted") @Nullable String conversationId,
-            @DefaultValue("*") @QueryParam("llmTools") @Parameter(description = "Comma separated list of llm-tool ids or * wildcard") @Nullable List<String> llmToolIds,
+            @DefaultValue("*") @QueryParam("llmTools") @Parameter(description = "Comma separated list of llm-tool ids; absent or * wildcard for all tools the user may use, empty for none") @Nullable List<String> llmToolIds,
             @QueryParam("locationItem") @Parameter(description = "Location item id to contextualize the command") @Nullable String locationItem,
             @Parameter(description = "text to interpret", required = true) String text,
             @PathParam("ids") @Parameter(description = "comma separated list of interpreter ids") String ids,
@@ -244,7 +244,7 @@ public class VoiceResource implements RESTResource {
             @QueryParam("conversation") @Parameter(description = "Conversation id, if not blank it must match "
                     + ConversationManager.CONVERSATION_ID_REGEX
                     + "; if absent or blank, the conversation is not persisted") @Nullable String conversationId,
-            @DefaultValue("*") @QueryParam("llmTools") @Parameter(description = "Comma separated list of llm-tool ids or * wildcard") @Nullable List<String> llmToolIds,
+            @DefaultValue("*") @QueryParam("llmTools") @Parameter(description = "Comma separated list of llm-tool ids; absent or * wildcard for all tools the user may use, empty for none") @Nullable List<String> llmToolIds,
             @QueryParam("locationItem") @Parameter(description = "Location item id to contextualize the command") @Nullable String locationItem,
             @Parameter(description = "text to interpret", required = true) String text,
             @Context SecurityContext securityContext) {
@@ -302,8 +302,8 @@ public class VoiceResource implements RESTResource {
                 : null;
         InterpretationArguments args = new InterpretationArguments(hliIds,
                 Objects.requireNonNullElse(request.conversationId(), ""),
-                llmTools == null || llmTools.isEmpty() ? "*" : String.join(",", llmTools), request.locationItem(),
-                locale, caller(securityContext));
+                llmTools == null ? "*" : String.join(",", llmTools), request.locationItem(), locale,
+                caller(securityContext));
         try {
             String answer = voiceManager.interpret(text, args);
             return Response.ok(answer, MediaType.TEXT_PLAIN).build();

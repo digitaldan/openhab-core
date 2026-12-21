@@ -38,15 +38,12 @@ import org.openhab.core.events.EventPublisher;
 import org.openhab.core.i18n.LocaleProvider;
 import org.openhab.core.storage.Storage;
 import org.openhab.core.storage.StorageService;
-import org.openhab.core.tool.Tool;
-import org.openhab.core.tool.ToolRegistry;
 import org.openhab.core.voice.dialog.DialogContext;
 import org.openhab.core.voice.dialog.DialogRegistration;
 import org.openhab.core.voice.dialog.trigger.DTService;
 import org.openhab.core.voice.dialog.trigger.DTServiceHandle;
 import org.openhab.core.voice.dialog.trigger.ks.KSService;
 import org.openhab.core.voice.dialog.trigger.ks.KSServiceRegistry;
-import org.openhab.core.voice.internal.ToolSelection;
 import org.openhab.core.voice.internal.VoiceConfigurationConstants;
 import org.openhab.core.voice.internal.VoiceI18nProvider;
 import org.openhab.core.voice.internal.VoiceServiceResolver;
@@ -88,7 +85,6 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
     private final AudioManager audioManager;
     private final EventPublisher eventPublisher;
     private final Storage<DialogRegistration> dialogRegistrationStorage;
-    private final ToolRegistry toolRegistry;
     private final TTSServiceRegistry ttsRegistry;
     private final STTServiceRegistry sttRegistry;
     private final KSServiceRegistry ksRegistry;
@@ -133,22 +129,6 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
 
         @Override
         public void updated(STTService oldElement, STTService element) {
-        }
-    };
-
-    private final RegistryChangeListener<Tool> toolListener = new RegistryChangeListener<>() {
-        @Override
-        public void added(Tool tool) {
-            scheduleDialogRegistrations();
-        }
-
-        @Override
-        public void removed(Tool tool) {
-            stopDialogs(dialog -> dialog.getContext().tools().stream().anyMatch(t -> t.getUID().equals(tool.getUID())));
-        }
-
-        @Override
-        public void updated(Tool oldElement, Tool element) {
         }
     };
 
@@ -239,8 +219,8 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
     @Activate
     public DialogManagerImpl(final @Reference LocaleProvider localeProvider, final @Reference AudioManager audioManager,
             final @Reference EventPublisher eventPublisher, final @Reference StorageService storageService,
-            final @Reference ToolRegistry toolRegistry, final @Reference TTSServiceRegistry ttsRegistry,
-            final @Reference STTServiceRegistry sttRegistry, final @Reference KSServiceRegistry ksRegistry,
+            final @Reference TTSServiceRegistry ttsRegistry, final @Reference STTServiceRegistry sttRegistry,
+            final @Reference KSServiceRegistry ksRegistry,
             final @Reference HumanLanguageInterpreterRegistry hliRegistry,
             final @Reference AudioSinkRegistry audioSinkRegistry,
             final @Reference AudioSourceRegistry audioSourceRegistry,
@@ -253,7 +233,6 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
         this.eventPublisher = eventPublisher;
         this.dialogRegistrationStorage = storageService.getStorage(DialogRegistration.class.getName(),
                 this.getClass().getClassLoader());
-        this.toolRegistry = toolRegistry;
         this.ttsRegistry = ttsRegistry;
         this.sttRegistry = sttRegistry;
         this.ksRegistry = ksRegistry;
@@ -271,7 +250,6 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
     protected void activate(Map<String, Object> config) {
         ksRegistry.addRegistryChangeListener(ksListener);
         sttRegistry.addRegistryChangeListener(sttListener);
-        toolRegistry.addRegistryChangeListener(toolListener);
         hliRegistry.addRegistryChangeListener(hliListener);
         ttsRegistry.addRegistryChangeListener(ttsListener);
         audioSinkRegistry.addRegistryChangeListener(audioSinkListener);
@@ -286,7 +264,6 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
         audioSinkRegistry.removeRegistryChangeListener(audioSinkListener);
         ttsRegistry.removeRegistryChangeListener(ttsListener);
         hliRegistry.removeRegistryChangeListener(hliListener);
-        toolRegistry.removeRegistryChangeListener(toolListener);
         sttRegistry.removeRegistryChangeListener(sttListener);
         ksRegistry.removeRegistryChangeListener(ksListener);
         dialogProcessors.values().forEach(DialogProcessor::stop);
@@ -320,7 +297,6 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
                 .withVoice(voiceServiceResolver.getDefaultVoice()) //
                 .withMelody(config.getListeningMelody()) //
                 .withListeningItem(config.getListeningItem()) //
-                .withTools(toolRegistry.getAll()) //
                 .withSystemPrompt(config.getSystemPrompt());
     }
 
@@ -589,7 +565,7 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
                         .withTTS(voiceServiceResolver.getTTS(dr.ttsId)) //
                         .withVoice(voiceServiceResolver.getVoice(dr.voiceId)) //
                         .withHLIs(hliRegistry.getByIds(dr.hliIds)) //
-                        .withTools(new ToolSelection(toolRegistry).select(dr.llmToolIds)) //
+                        .withToolIds(dr.llmToolIds) //
                         .withLocale(dr.locale) //
                         .withDialogGroup(dr.dialogGroup) //
                         .withConversation(conversation) //

@@ -169,10 +169,24 @@ public class VoiceResourceTest {
         assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
         assertEquals("Done", response.getEntity());
 
-        request = new InterpretationRequestDTO("Turn on the kitchen lights", List.of(), null, List.of(), null);
+        request = new InterpretationRequestDTO("Turn on the kitchen lights", List.of(), null, null, null);
         response = voiceResource.interpret(null, request, anonymous);
         assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
         assertEquals("Done", response.getEntity());
+    }
+
+    @Test
+    public void testInterpretJsonEmptyToolListOffersNoTools() throws InterpretationException {
+        HumanLanguageInterpreter hli = mock(HumanLanguageInterpreter.class);
+        when(voiceManager.getDefaultHLIs()).thenReturn(List.of(hli));
+        when(localeService.getLocale(null)).thenReturn(Locale.ENGLISH);
+        when(voiceManager.interpret("Hello", new InterpretationArguments("", "", "", null, Locale.ENGLISH)))
+                .thenReturn("Hi");
+
+        InterpretationRequestDTO request = new InterpretationRequestDTO("Hello", null, null, List.of(), null);
+        Response response = voiceResource.interpret(null, request, anonymous);
+        assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
+        assertEquals("Hi", response.getEntity());
     }
 
     @Test

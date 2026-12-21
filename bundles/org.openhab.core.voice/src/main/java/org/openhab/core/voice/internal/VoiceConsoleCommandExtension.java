@@ -734,7 +734,7 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
     private DialogContext.Builder parseDialogContext(String[] args) {
         var dialogContextBuilder = voiceManager.getDialogContextBuilder();
         if (args.length < 1) {
-            return dialogContextBuilder.withTools(toolRegistry.getAll());
+            return dialogContextBuilder;
         }
         var parameters = parseNamedParameters(args, false);
         String sourceId = parameters.remove("source");
@@ -760,7 +760,7 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
         } catch (IllegalArgumentException e) {
             throw new IllegalStateException(e.getMessage(), e);
         }
-        String toolsParam = Objects.requireNonNullElse(removeToolIds(parameters), "*");
+        String toolsParam = Objects.requireNonNullElse(removeToolIds(parameters), ToolSelection.ALL);
         dialogContextBuilder //
                 .withSTT(voiceManager.getSTT(parameters.remove("stt"))) //
                 .withTTS(voiceManager.getTTS(parameters.remove("tts"))) //
@@ -771,7 +771,7 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
                 .withLocationItem(parameters.remove("location-item")) //
                 .withDialogGroup(parameters.remove("dialog-group")) //
                 .withConversation(conversation) //
-                .withTools(new ToolSelection(toolRegistry).select(toolsParam)) //
+                .withToolIds(ToolSelection.parse(toolsParam)) //
                 .withKeyword(parameters.remove("keyword"));
         if (!parameters.isEmpty()) {
             throw new IllegalStateException(
@@ -813,8 +813,7 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
         if (hliIds != null) {
             dr.hliIds = Arrays.stream(hliIds.split(",")).map(String::trim).toList();
         }
-        String toolIds = Objects.requireNonNullElse(removeToolIds(parameters), "*");
-        dr.llmToolIds = Arrays.stream(toolIds.split(",")).map(String::trim).toList();
+        dr.llmToolIds = ToolSelection.parse(Objects.requireNonNullElse(removeToolIds(parameters), ToolSelection.ALL));
         if (!parameters.isEmpty()) {
             throw new IllegalStateException(
                     "Argument " + parameters.keySet().stream().findAny().orElse("") + " is not supported");

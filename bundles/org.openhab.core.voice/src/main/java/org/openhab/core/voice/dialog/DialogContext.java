@@ -21,7 +21,6 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.audio.AudioSink;
 import org.openhab.core.audio.AudioSource;
-import org.openhab.core.tool.Tool;
 import org.openhab.core.voice.dialog.trigger.DTService;
 import org.openhab.core.voice.dialog.trigger.ks.KSService;
 import org.openhab.core.voice.stt.STTService;
@@ -34,12 +33,16 @@ import org.openhab.core.voice.tts.Voice;
  * Describes dialog configured services and options.
  *
  * @author Miguel Álvarez - Initial contribution
+ *
+ * @param toolIds the UIDs of the tools offered in the dialog, containing {@code *} for all tools the dialog may use, or
+ *            empty for none; the tools are looked up for each command, so the dialog sees tools added or removed while
+ *            it runs
  */
 @NonNullByDefault
 public record DialogContext(@Nullable DTService dt, @Nullable String keyword, STTService stt, TTSService tts,
         @Nullable Voice voice, List<HumanLanguageInterpreter> hlis, AudioSource source, AudioSink sink, Locale locale,
         @Nullable String dialogGroup, @Nullable String locationItem, @Nullable String listeningItem,
-        @Nullable String listeningMelody, Conversation conversation, Collection<Tool> tools,
+        @Nullable String listeningMelody, Conversation conversation, List<String> toolIds,
         @Nullable String systemPrompt) {
 
     /**
@@ -55,7 +58,7 @@ public record DialogContext(@Nullable DTService dt, @Nullable String keyword, ST
         private @Nullable TTSService tts;
         private @Nullable Voice voice;
         private List<HumanLanguageInterpreter> hlis = List.of();
-        private Collection<Tool> tools = List.of();
+        private List<String> toolIds = List.of("*");
         // state
         private Conversation conversation = new Conversation("");
         // options
@@ -149,8 +152,14 @@ public record DialogContext(@Nullable DTService dt, @Nullable String keyword, ST
             return this;
         }
 
-        public Builder withTools(Collection<Tool> tools) {
-            this.tools = tools;
+        /**
+         * Sets the tools offered in the dialog. By default, the dialog offers all tools it may use.
+         *
+         * @param toolIds the tool UIDs, containing {@code *} for all tools the dialog may use, or empty for none
+         * @return this builder
+         */
+        public Builder withToolIds(List<String> toolIds) {
+            this.toolIds = List.copyOf(toolIds);
             return this;
         }
 
@@ -231,7 +240,7 @@ public record DialogContext(@Nullable DTService dt, @Nullable String keyword, ST
             } else {
                 return new DialogContext(dtService, keyword, sttService, ttsService, voice, hliServices, audioSource,
                         audioSink, locale, dialogGroup, locationItem, listeningItem, listeningMelody, conversation,
-                        tools, systemPrompt);
+                        toolIds, systemPrompt);
             }
         }
     }

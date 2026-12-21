@@ -276,7 +276,7 @@ public class DialogProcessor {
                         boolean interpreted = true;
                         try {
                             answer = interpretationService.interpret(question, dialogContext.hlis(),
-                                    dialogContext.conversation(), dialogContext.tools(), dialogContext.locale(),
+                                    dialogContext.conversation(), dialogContext.toolIds(), dialogContext.locale(),
                                     dialogContext.locationItem(), dialogContext.systemPrompt(),
                                     ToolCaller.anonymous(ToolSource.MODEL, dialogContext.source().getId()));
                         } catch (InterpretationException e) {

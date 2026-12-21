@@ -12,7 +12,6 @@
  */
 package org.openhab.core.voice.internal.text;
 
-import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -20,8 +19,9 @@ import java.util.Map;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.i18n.LocaleProvider;
-import org.openhab.core.tool.Tool;
 import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolRegistry;
+import org.openhab.core.voice.internal.ToolSelection;
 import org.openhab.core.voice.internal.VoiceConfigurationConstants;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationException;
@@ -52,14 +52,17 @@ public class InterpretationService {
 
     private final LocaleProvider localeProvider;
     private final SystemPromptEnricher systemPromptEnricher;
+    private final ToolSelection toolSelection;
 
     private volatile int maxTextLength = VoiceConfigurationConstants.DEFAULT_MAX_USER_TEXT_LENGTH;
 
     @Activate
     public InterpretationService(final @Reference LocaleProvider localeProvider,
-            final @Reference SystemPromptEnricher systemPromptEnricher, Map<String, Object> config) {
+            final @Reference SystemPromptEnricher systemPromptEnricher, final @Reference ToolRegistry toolRegistry,
+            Map<String, Object> config) {
         this.localeProvider = localeProvider;
         this.systemPromptEnricher = systemPromptEnricher;
+        this.toolSelection = new ToolSelection(toolRegistry);
         modified(config);
     }
 
@@ -92,7 +95,8 @@ public class InterpretationService {
      * @param text text to interpret
      * @param interpreters candidate interpreters to try in sequence
      * @param conversation conversation for recording dialogue
-     * @param tools tools available for LLM interpreters
+     * @param toolUids the UIDs of the tools to offer, containing {@code *} for all tools the caller may use, or empty
+     *            for none, see {@link ToolSelection}
      * @param locale target locale
      * @param locationItem optional location item
      * @param baseSystemPrompt optional base LLM system prompt
@@ -102,7 +106,7 @@ public class InterpretationService {
      *             the conversation nor passed to an interpreter), or if interpretation fails
      */
     public String interpret(String text, List<HumanLanguageInterpreter> interpreters, Conversation conversation,
-            Collection<Tool> tools, @Nullable Locale locale, @Nullable String locationItem,
+            List<String> toolUids, @Nullable Locale locale, @Nullable String locationItem,
             @Nullable String baseSystemPrompt, ToolCaller caller) throws InterpretationException {
         checkTextLength(text);
         int userMessageId;
@@ -115,8 +119,8 @@ public class InterpretationService {
         }
 
         Locale nullSafeLocale = locale != null ? locale : localeProvider.getLocale();
-        SystemPromptEnricher.EnrichedPrompt enriched = systemPromptEnricher.enrich(baseSystemPrompt, tools,
-                nullSafeLocale);
+        SystemPromptEnricher.EnrichedPrompt enriched = systemPromptEnricher.enrich(baseSystemPrompt,
+                toolSelection.select(toolUids, caller), nullSafeLocale);
 
         InterpreterContext context = new InterpreterContext(conversation, enriched.tools(), locationItem,
                 enriched.systemPrompt(), caller);
