@@ -48,7 +48,8 @@ import org.openhab.core.tool.ToolSentence;
  * inputs of the call as outputs of the trigger, and its reply is returned to the caller.
  * <p>
  * The rule replies with {@link RuleToolCall#reply(String)} or by returning text from a script action. It declines the
- * call with {@link RuleToolCall#decline()}, and so do unmet conditions.
+ * call with {@link RuleToolCall#decline()}, and so do unmet conditions. The call fails if the run fails or the rule is
+ * stopped before the run finishes.
  *
  * @author Dan Cunningham - Initial contribution
  */
@@ -148,6 +149,9 @@ public class ToolCallTriggerHandler extends BaseTriggerModuleHandler {
 
         if (result.outcome() == RuleRunResult.Outcome.FAILED) {
             throw failure(label, result.error());
+        }
+        if (result.outcome() == RuleRunResult.Outcome.STOPPED) {
+            throw new ToolException("Rule '" + label + "' was stopped before it finished.");
         }
         if (call.isDeclined() || result.outcome() != RuleRunResult.Outcome.COMPLETED) {
             throw new ToolDeclinedException("Rule '" + label + "' declined the request.");

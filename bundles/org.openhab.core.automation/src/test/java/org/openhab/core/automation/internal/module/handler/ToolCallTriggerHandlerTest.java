@@ -272,6 +272,20 @@ public class ToolCallTriggerHandlerTest {
         assertEquals("Rule 'Play radio' failed.", e.getMessage());
     }
 
+    @Test
+    public void failsWhenTheRuleIsStoppedDuringTheRun() {
+        Tool tool = activeTool(Map.of());
+        when(callback.runAsyncWithResult(any(), anyBoolean(), any())).thenAnswer(invocation -> {
+            toolCall(invocation.getArgument(2)).reply("Playing jazz");
+            return completed(Outcome.STOPPED, Map.of(), null);
+        });
+
+        ToolException e = assertThrows(ToolException.class, () -> tool.call(Map.of(), MODEL_CONTEXT));
+
+        assertFalse(e instanceof ToolDeclinedException);
+        assertEquals("Rule 'Play radio' was stopped before it finished.", e.getMessage());
+    }
+
     @SuppressWarnings("unchecked")
     @Test
     public void cancelsTheRunWhenInterrupted() throws Exception {
