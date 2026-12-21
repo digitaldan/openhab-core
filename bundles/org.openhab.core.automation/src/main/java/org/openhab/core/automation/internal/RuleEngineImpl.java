@@ -1440,20 +1440,21 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
      * This method evaluates actions of the {@link Rule} and set their {@link Output}s when they exist.
      *
      * @param rule executed rule.
-     * @return the error of the first failed action, or {@code null} if none failed
+     * @return the first error and whether actions were skipped because the rule was stopped
      */
-    private @Nullable Throwable executeActions(WrappedRule rule, boolean stopOnFirstFail) {
+    private ActionsResult executeActions(WrappedRule rule, boolean stopOnFirstFail) {
         final String ruleUID = rule.getUID();
         final Collection<WrappedAction> actions = rule.getActions();
         if (actions.isEmpty()) {
-            return null;
+            return new ActionsResult(null, false);
         }
         Throwable firstError = null;
+        boolean stopped = false;
         RuleStatus ruleStatus;
         for (WrappedAction wrappedAction : actions) {
             ruleStatus = getRuleStatus(ruleUID);
             if (ruleStatus != RuleStatus.RUNNING) {
-                return firstError;
+                return new ActionsResult(firstError, true);
             }
             final Action action = wrappedAction.unwrap();
             ActionHandler aHandler = wrappedAction.getModuleHandler();
@@ -1484,9 +1485,12 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
                         }
                     }
                 }
+            } else {
+                // Stopping a rule removes its handlers before it changes its status
+                stopped = true;
             }
         }
-        return firstError;
+        return new ActionsResult(firstError, stopped);
     }
 
     /**
@@ -1843,6 +1847,15 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
         return new RuleExecutionSimulator(this.ruleRegistry, this).simulateRuleExecutions(from, until);
     }
 
+    /**
+     * The result of running the actions of a rule.
+     *
+     * @param firstError the error of the first failed action, or {@code null} if none failed
+     * @param stopped whether actions were skipped because the rule was stopped during the run
+     */
+    private record ActionsResult(@Nullable Throwable firstError, boolean stopped) {
+    }
+
     private class RunRuleCallable implements Callable<RuleRunResult> {
 
         private final WrappedRule rule;
@@ -1878,8 +1891,15 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
                 Outcome outcome = Outcome.CONDITIONS_NOT_MET;
                 Throwable error = null;
                 if (!considerConditions || calculateConditions(rule)) {
-                    error = executeActions(rule, false);
-                    outcome = error == null ? Outcome.COMPLETED : Outcome.FAILED;
+                    ActionsResult actionsResult = executeActions(rule, false);
+                    error = actionsResult.firstError();
+                    if (error != null) {
+                        outcome = Outcome.FAILED;
+                    } else if (actionsResult.stopped()) {
+                        outcome = Outcome.STOPPED;
+                    } else {
+                        outcome = Outcome.COMPLETED;
+                    }
                 }
                 logger.debug("The rule '{}' was executed.", ruleUID);
                 return new RuleRunResult(outcome, new HashMap<>(getContext(ruleUID, null)), error);

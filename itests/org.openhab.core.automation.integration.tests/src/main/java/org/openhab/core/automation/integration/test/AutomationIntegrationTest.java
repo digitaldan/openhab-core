@@ -724,6 +724,25 @@ public class AutomationIntegrationTest extends JavaOSGiTest {
     }
 
     @Test
+    public void assertThatRunAsyncWithResultReportsARunStoppedPartway() throws Exception {
+        release = new CountDownLatch(1);
+        Rule rule = addResultRule(List.of(), List.of(resultAction("first", "block"), resultAction("second", "ok")));
+        Future<RuleRunResult> running = ruleEngine.runAsyncWithResult(rule.getUID(), false, null);
+        waitForAssert(() -> {
+            assertThat(ranActions, hasSize(1));
+        });
+
+        ruleEngine.setEnabled(rule.getUID(), false);
+        release.countDown();
+
+        RuleRunResult result = running.get(5, TimeUnit.SECONDS);
+        assertThat(result.outcome(), is(Outcome.STOPPED));
+        assertThat(result.error(), is(nullValue()));
+        assertThat(ranActions, contains("first"));
+        ruleRegistry.remove(rule.getUID());
+    }
+
+    @Test
     public void assertThatTheToolOfARuleFollowsTheRule() {
         ToolRegistry toolRegistry = Objects.requireNonNull(getService(ToolRegistry.class));
         ToolExecutor toolExecutor = Objects.requireNonNull(getService(ToolExecutor.class));

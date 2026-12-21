@@ -34,8 +34,16 @@ public record RuleRunResult(Outcome outcome, Map<String, @Nullable Object> conte
         COMPLETED,
         /** A condition was not met. No action ran. */
         CONDITIONS_NOT_MET,
-        /** A condition or an action threw an error. Actions after a failed action still ran. */
+        /**
+         * A condition or an action threw an error. Actions after a failed action still ran, unless the rule was
+         * stopped.
+         */
         FAILED,
+        /**
+         * The rule was stopped during the run, e.g. because it was disabled, updated or removed, so some of its actions
+         * did not run. The actions that ran did not fail.
+         */
+        STOPPED,
         /** The rule did not run. It does not exist, is disabled or was not idle. */
         NOT_RUN
     }
