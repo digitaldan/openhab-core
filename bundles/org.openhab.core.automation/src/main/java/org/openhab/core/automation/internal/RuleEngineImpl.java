@@ -1876,7 +1876,8 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
      * Runs a rule without its triggers.
      * <p>
      * A run requested with {@link #runAsyncWithResult} tells its caller when the rule does not run, so that is only
-     * logged at debug level.
+     * logged at debug level. Like a triggered run, it does not run before the rule engine has started. Other runs do,
+     * as the start level rules are run that way.
      */
     private class RunRuleCallable implements Callable<RuleRunResult> {
 
@@ -1897,6 +1898,10 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
         public RuleRunResult call() throws Exception {
             String ruleUID = rule.getUID();
             synchronized (RuleEngineImpl.this) {
+                if (withResult && !started) {
+                    logger.debug("Rule engine not yet started - not executing rule '{}'", ruleUID);
+                    return new RuleRunResult(Outcome.NOT_RUN, Map.of(), null);
+                }
                 final RuleStatus ruleStatus = getRuleStatus(ruleUID);
                 if (ruleStatus != null && ruleStatus != RuleStatus.IDLE) {
                     if (withResult) {

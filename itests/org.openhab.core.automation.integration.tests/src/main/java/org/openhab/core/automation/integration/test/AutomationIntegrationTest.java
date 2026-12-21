@@ -665,6 +665,26 @@ public class AutomationIntegrationTest extends JavaOSGiTest {
     }
 
     @Test
+    public void assertThatRunAsyncWithResultDoesNotRunBeforeTheRuleEngineStarts() throws Exception {
+        Rule rule = addResultRule(List.of(), List.of(resultAction("first", "ok")));
+        RuleEngineImpl engine = (RuleEngineImpl) ruleEngine;
+
+        engine.onReadyMarkerRemoved(new ReadyMarker("", ""));
+        try {
+            assertThat(ruleEngine.runAsyncWithResult(rule.getUID(), false, null).get(5, TimeUnit.SECONDS).outcome(),
+                    is(Outcome.NOT_RUN));
+            assertThat(ranActions, hasSize(0));
+        } finally {
+            engine.onReadyMarkerAdded(new ReadyMarker("", ""));
+            waitForAssert(() -> assertThat(engine.isStarted(), is(true)), 5000, 100);
+        }
+
+        assertThat(ruleEngine.runAsyncWithResult(rule.getUID(), false, null).get(5, TimeUnit.SECONDS).outcome(),
+                is(Outcome.COMPLETED));
+        ruleRegistry.remove(rule.getUID());
+    }
+
+    @Test
     public void assertThatARunCancelledBeforeItStartsIsSkipped() throws Exception {
         release = new CountDownLatch(1);
         Rule rule = addResultRule(List.of(), List.of(resultAction("first", "block")));
