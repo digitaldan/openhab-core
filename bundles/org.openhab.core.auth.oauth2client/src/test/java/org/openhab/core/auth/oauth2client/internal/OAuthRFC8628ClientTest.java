@@ -93,6 +93,7 @@ class OAuthRFC8628ClientTest {
 
             when(httpClientFactory.createHttpClient(anyString())).thenReturn(httpClient);
             when(httpClient.isStarted()).thenReturn(true);
+            when(httpClient.getProtocolHandlers()).thenReturn(new HttpClient().getProtocolHandlers());
 
             when(httpClient.newRequest(anyString())).thenReturn(request);
 
@@ -166,6 +167,7 @@ class OAuthRFC8628ClientTest {
 
             when(httpClientFactory.createHttpClient(anyString())).thenReturn(httpClient);
             when(httpClient.isStarted()).thenReturn(true);
+            when(httpClient.getProtocolHandlers()).thenReturn(new HttpClient().getProtocolHandlers());
 
             when(httpClient.newRequest(anyString())).thenReturn(request);
 
@@ -246,6 +248,7 @@ class OAuthRFC8628ClientTest {
 
             when(httpClientFactory.createHttpClient(anyString())).thenReturn(httpClient);
             when(httpClient.isStarted()).thenReturn(true);
+            when(httpClient.getProtocolHandlers()).thenReturn(new HttpClient().getProtocolHandlers());
 
             when(httpClient.newRequest(anyString())).thenReturn(request);
 

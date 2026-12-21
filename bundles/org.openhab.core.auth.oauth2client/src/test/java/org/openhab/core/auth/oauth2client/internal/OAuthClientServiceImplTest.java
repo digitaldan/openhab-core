@@ -60,6 +60,7 @@ class OAuthClientServiceImplTest {
     void setUp() throws Exception {
         when(httpClientFactory.createHttpClient(anyString())).thenReturn(httpClient);
         when(httpClient.isStarted()).thenReturn(true);
+        when(httpClient.getProtocolHandlers()).thenReturn(new HttpClient().getProtocolHandlers());
         when(httpClient.newRequest(anyString())).thenReturn(request);
         when(request.send()).thenReturn(response);
         when(response.getStatus()).thenReturn(HttpStatus.OK_200);

@@ -52,6 +52,7 @@ class OAuthConnectorTest {
             throws InterruptedException, TimeoutException, ExecutionException {
         when(httpClientFactory.createHttpClient(anyString())).thenReturn(httpClient);
         when(httpClient.isStarted()).thenReturn(true);
+        when(httpClient.getProtocolHandlers()).thenReturn(new HttpClient().getProtocolHandlers());
         when(httpClient.newRequest(anyString())).thenReturn(request);
         when(request.send()).thenReturn(contentResponse);
         when(contentResponse.getStatus()).thenReturn(statusCode);
