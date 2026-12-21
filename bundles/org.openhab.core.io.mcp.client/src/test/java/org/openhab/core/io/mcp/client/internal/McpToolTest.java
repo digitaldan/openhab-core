@@ -212,7 +212,8 @@ public class McpToolTest {
     }
 
     private static McpServerConfig config(boolean adminOnly, boolean alwaysConfirm) {
-        return new McpServerConfig("search", URI.create("http://localhost/mcp"), null, true, adminOnly, alwaysConfirm);
+        return new McpServerConfig("search", URI.create("http://localhost/mcp"), true, adminOnly, alwaysConfirm, null,
+                null, null);
     }
 
     private static ToolAnnotations annotations(@Nullable Boolean readOnly, @Nullable Boolean destructive) {

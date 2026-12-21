@@ -18,8 +18,12 @@ import static org.mockito.Mockito.*;
 
 import java.io.IOException;
 import java.net.URI;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -27,10 +31,12 @@ import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.eclipse.jetty.client.HttpClient;
 import org.eclipse.jetty.ee10.servlet.ServletContextHandler;
 import org.eclipse.jetty.ee10.servlet.ServletHolder;
 import org.eclipse.jetty.server.Server;
@@ -38,9 +44,15 @@ import org.eclipse.jetty.server.ServerConnector;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openhab.core.auth.client.oauth2.OAuthFactory;
+import org.openhab.core.auth.oauth2client.internal.InMemoryOAuthFactory;
 import org.openhab.core.common.registry.ProviderChangeListener;
-import org.openhab.core.config.core.ParameterOption;
+import org.openhab.core.io.mcp.client.internal.McpClientService.ServerInfo;
+import org.openhab.core.io.mcp.client.internal.McpClientService.ServerUpdate;
+import org.openhab.core.io.net.http.HttpClientFactory;
+import org.openhab.core.storage.StorageService;
 import org.openhab.core.test.java.JavaTest;
+import org.openhab.core.test.storage.VolatileStorageService;
 import org.openhab.core.tool.Tool;
 import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolContext;
@@ -67,7 +79,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Tests for {@link McpClientService} against an MCP server that runs in the test.
+ * Tests for {@link McpClientService} against an MCP server and an authorization server that run in the test.
  *
  * @author Dan Cunningham - Initial contribution
  */
@@ -77,20 +89,27 @@ public class McpClientServiceTest extends JavaTest {
     private static final Map<String, Object> SCHEMA = Map.of("type", "object", "properties",
             Map.of("text", Map.of("type", "string")), "required", List.of("text"));
     private static final ToolContext CONTEXT = ToolContext.of(ToolCaller.anonymous(ToolSource.MODEL, null), null);
-    private static final URI CONFIG_URI = URI.create("system:mcpclient");
+    private static final String CALLBACK_URL = "http://openhab.local:8080/mcp/oauth/callback";
+    private static final String CLOUD_URL = "https://cloud.example.com";
 
     private record Request(String path, String authorization) {
     }
 
     private final List<Request> requests = new CopyOnWriteArrayList<>();
     private final AtomicInteger getRequests = new AtomicInteger();
-    private final McpClientService service = new McpClientService(Duration.ofMillis(200), Duration.ofMillis(100));
+    private final StorageService storageService = new VolatileStorageService();
+    private final FakeAuthorizationServer authorizationServer = new FakeAuthorizationServer(this::baseUrl);
 
     private @NonNullByDefault({}) Server jetty;
+    private @NonNullByDefault({}) HttpClient httpClient;
+    private @NonNullByDefault({}) OAuthFactory oauthFactory;
+    private @NonNullByDefault({}) McpClientService service;
     private @Nullable McpSyncServer mcpServer;
     private volatile @Nullable HttpServlet mcpServlet;
     // While down, the server answers all requests with 503 but keeps its port.
     private volatile boolean down;
+    // When set, the MCP server answers other Authorization headers with 401.
+    private volatile @Nullable Predicate<String> acceptedAuthorization;
     private int port;
 
     @BeforeEach
@@ -103,10 +122,23 @@ public class McpClientServiceTest extends JavaTest {
         ServletContextHandler context = new ServletContextHandler();
         context.addFilter((request, response, chain) -> {
             HttpServletRequest httpRequest = (HttpServletRequest) request;
-            requests.add(new Request(httpRequest.getRequestURI(),
-                    Objects.requireNonNullElse(httpRequest.getHeader("Authorization"), "")));
+            HttpServletResponse httpResponse = (HttpServletResponse) response;
+            String path = httpRequest.getRequestURI();
+            if (path.startsWith("/auth/") || path.startsWith("/.well-known/")) {
+                chain.doFilter(request, response);
+                return;
+            }
+            String authorization = Objects.requireNonNullElse(httpRequest.getHeader("Authorization"), "");
+            requests.add(new Request(path, authorization));
             if (down) {
-                ((HttpServletResponse) response).setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+                httpResponse.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+                return;
+            }
+            Predicate<String> accepts = acceptedAuthorization;
+            if (accepts != null && !accepts.test(authorization)) {
+                httpResponse.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                httpResponse.setHeader("WWW-Authenticate", "Bearer resource_metadata=\""
+                        + authorizationServer.resourceMetadataUrl() + "\", scope=\"tools\"");
                 return;
             }
             chain.doFilter(request, response);
@@ -118,9 +150,18 @@ public class McpClientServiceTest extends JavaTest {
         ServletHolder holder = new ServletHolder(new McpServlet());
         holder.setAsyncSupported(true);
         context.addServlet(holder, "/*");
+        context.addServlet(new ServletHolder(authorizationServer), "/auth/*");
+        context.addServlet(new ServletHolder(authorizationServer), "/.well-known/*");
         jetty.setHandler(context);
         jetty.start();
         port = connector.getLocalPort();
+
+        httpClient = new HttpClient();
+        httpClient.start();
+        HttpClientFactory httpClientFactory = mock(HttpClientFactory.class);
+        when(httpClientFactory.createHttpClient(anyString())).thenAnswer(invocation -> new HttpClient());
+        oauthFactory = InMemoryOAuthFactory.create(httpClientFactory);
+        service = createService();
     }
 
     @AfterEach
@@ -128,11 +169,13 @@ public class McpClientServiceTest extends JavaTest {
         service.deactivate();
         stopMcpServer();
         jetty.stop();
+        httpClient.stop();
     }
 
     @Test
     public void providesTheToolsOfEnabledServers() throws ToolException {
-        service.activate(config(List.of("search=" + url(), "other=" + url()), List.of("search"), List.of()));
+        put("search", update(url(), true));
+        put("other", update(url(), false));
 
         waitForAssert(() -> assertEquals(Set.of("mcp:search:echo", "mcp:search:fail"), uids()));
         Tool echo = tool("mcp:search:echo");
@@ -144,12 +187,18 @@ public class McpClientServiceTest extends JavaTest {
         assertEquals(ToolEffect.RISKY, fail.getEffect());
         ToolException exception = assertThrows(ToolException.class, () -> fail.call(Map.of("text", "x"), CONTEXT));
         assertEquals("bad input", exception.getMessage());
+
+        waitForAssert(() -> assertEquals(McpServerStatus.CONNECTED, info("search").status()));
+        assertEquals(2, info("search").toolCount());
+        assertEquals(McpServerStatus.DISABLED, info("other").status());
+        assertEquals(List.of("other", "search"),
+                service.getServers().stream().map(server -> server.config().id()).toList());
     }
 
     @Test
     public void appliesTheServerOptions() {
-        service.activate(Map.of("servers", List.of("search=" + url(), "other=" + url()), "enabled",
-                List.of("search", "other"), "adminOnly", List.of("search"), "alwaysConfirm", List.of("other")));
+        put("search", new ServerUpdate(url(), true, true, false, null, null, null));
+        put("other", new ServerUpdate(url(), true, false, true, null, null, null));
 
         waitForAssert(() -> assertEquals(4, uids().size()));
         Tool search = tool("mcp:search:echo");
@@ -158,19 +207,31 @@ public class McpClientServiceTest extends JavaTest {
         Tool other = tool("mcp:other:echo");
         assertFalse(other.isAdminOnly());
         assertEquals(ToolEffect.RISKY, other.getEffect());
+    }
 
-        for (String param : List.of("enabled", "adminOnly", "alwaysConfirm")) {
-            assertEquals(List.of("search", "other"),
-                    Objects.requireNonNull(service.getParameterOptions(CONFIG_URI, param, null, null)).stream()
-                            .map(ParameterOption::getValue).toList());
-        }
-        assertNull(service.getParameterOptions(CONFIG_URI, "tokens", null, null));
+    @Test
+    public void refusesInvalidServers() {
+        assertThrows(IllegalArgumentException.class, () -> put("no spaces", update(url(), true)));
+        assertThrows(IllegalArgumentException.class, () -> put("search", update("ftp://127.0.0.1/mcp", true)));
+        assertThrows(IllegalArgumentException.class, () -> put("search", update("not a url", true)));
+        assertEquals(List.of(), service.getServers());
+    }
+
+    @Test
+    public void connectsToStoredServersWhenActivated() {
+        put("search", update(url(), true));
+        waitForAssert(() -> assertEquals(2, uids().size()));
+        service.deactivate();
+
+        service = createService();
+
+        waitForAssert(() -> assertEquals(Set.of("mcp:search:echo", "mcp:search:fail"), uids()));
     }
 
     @Test
     public void updatesTheToolsWhenTheServerChangesThem() {
         ProviderChangeListener<Tool> listener = addListener();
-        service.activate(config(List.of("search=" + url()), List.of("search"), List.of()));
+        put("search", update(url(), true));
         waitForAssert(() -> assertEquals(Set.of("mcp:search:echo", "mcp:search:fail"), uids()));
         // The server sends tools/list_changed over the stream the client opens with a GET request.
         waitForAssert(() -> assertTrue(getRequests.get() > 0));
@@ -192,41 +253,45 @@ public class McpClientServiceTest extends JavaTest {
     @Test
     public void connectsOnceTheServerIsUp() {
         down = true;
-        service.activate(config(List.of("search=" + url()), List.of("search"), List.of()));
+        put("search", update(url(), true));
         waitForAssert(() -> assertFalse(requests.isEmpty()));
         assertEquals(Set.of(), uids());
+        waitForAssert(() -> assertEquals(McpServerStatus.ERROR, info("search").status()));
 
         down = false;
-
         waitForAssert(() -> assertEquals(Set.of("mcp:search:echo", "mcp:search:fail"), uids()));
+        assertEquals(McpServerStatus.CONNECTED, info("search").status());
     }
 
     @Test
     public void connectsOnlyToEnabledServers() {
-        service.activate(config(List.of("search=" + url(), "other=" + url()), List.of("other"), List.of()));
+        put("search", update(url(), false));
+        put("other", update(url(), true));
         waitForAssert(() -> assertEquals(Set.of("mcp:other:echo", "mcp:other:fail"), uids()));
 
-        service.modified(config(List.of("search=" + url(), "other=" + url()), List.of("search", "other"), List.of()));
+        put("search", update(url(), true));
         waitForAssert(() -> assertEquals(
                 Set.of("mcp:other:echo", "mcp:other:fail", "mcp:search:echo", "mcp:search:fail"), uids()));
 
-        service.modified(config(List.of("search=" + url(), "other=" + url()), List.of("search"), List.of()));
+        put("other", update(url(), false));
         assertEquals(Set.of("mcp:search:echo", "mcp:search:fail"), uids());
 
-        service.modified(config(List.of("other=" + url()), List.of("search", "other"), List.of()));
-        assertTrue(uids().stream().noneMatch(uid -> uid.startsWith("mcp:search:")));
-        waitForAssert(() -> assertEquals(Set.of("mcp:other:echo", "mcp:other:fail"), uids()));
+        assertTrue(service.removeServer("search"));
+        assertEquals(Set.of(), uids());
+        assertFalse(service.removeServer("search"));
+        assertEquals(List.of("other"), service.getServers().stream().map(server -> server.config().id()).toList());
     }
 
     @Test
     public void reconnectsWhenTheTokenChanges() {
-        service.activate(config(List.of("search=" + url()), List.of("search"), List.of("search=first")));
+        put("search", new ServerUpdate(url(), true, false, false, null, "first", null));
         waitForAssert(() -> assertEquals(2, uids().size()));
         assertTrue(authorizations().contains("Bearer first"));
+        assertTrue(info("search").config().token() != null);
 
         ProviderChangeListener<Tool> listener = addListener();
         requests.clear();
-        service.modified(config(List.of("search=" + url()), List.of("search"), List.of("search=second")));
+        put("search", new ServerUpdate(url(), true, false, false, null, "second", null));
 
         verify(listener, times(2)).removed(eq(service), any());
         waitForAssert(() -> assertEquals(2, uids().size()));
@@ -234,9 +299,26 @@ public class McpClientServiceTest extends JavaTest {
     }
 
     @Test
+    public void keepsTheTokenUnlessItIsRemoved() throws ToolException {
+        put("search", new ServerUpdate(url(), true, false, false, null, "first", null));
+        waitForAssert(() -> assertEquals(2, uids().size()));
+
+        put("search", new ServerUpdate(url(), true, true, false, null, null, null));
+        assertEquals("first", info("search").config().token());
+
+        put("search", new ServerUpdate(url(), true, true, false, null, "", null));
+        assertNull(info("search").config().token());
+        waitForAssert(() -> assertEquals(2, uids().size()));
+        requests.clear();
+        tool("mcp:search:echo").call(Map.of("text", "hello"), CONTEXT);
+        assertEquals(Set.of(""), Set.copyOf(authorizations()));
+    }
+
+    @Test
     public void sendsEachTokenOnlyToItsServer() {
-        service.activate(config(List.of("a=" + url("a"), "b=" + url("b"), "c=" + url("c")), List.of("a", "b", "c"),
-                List.of("a=first", "b=second")));
+        put("a", new ServerUpdate(url("a"), true, false, false, null, "first", null));
+        put("b", new ServerUpdate(url("b"), true, false, false, null, "second", null));
+        put("c", new ServerUpdate(url("c"), true, false, false, null, null, null));
 
         waitForAssert(() -> assertEquals(6, uids().size()));
         Map<String, Set<String>> authorizationsByPath = requests.stream().collect(
@@ -246,8 +328,18 @@ public class McpClientServiceTest extends JavaTest {
     }
 
     @Test
+    public void reportsARefusedToken() {
+        acceptedAuthorization = "Bearer good"::equals;
+        put("search", new ServerUpdate(url(), true, false, false, null, "bad", null));
+
+        waitForAssert(() -> assertEquals(McpServerStatus.ERROR, info("search").status()));
+        assertTrue(Objects.requireNonNull(info("search").statusMessage()).contains("refused the access token"));
+        assertThrows(McpLoginException.class, () -> service.startLogin("search", CALLBACK_URL));
+    }
+
+    @Test
     public void reconnectsAfterTheServerRestarts() throws Exception {
-        service.activate(config(List.of("search=" + url()), List.of("search"), List.of()));
+        put("search", update(url(), true));
         waitForAssert(() -> assertEquals(2, uids().size()));
         Tool echo = tool("mcp:search:echo");
 
@@ -264,11 +356,11 @@ public class McpClientServiceTest extends JavaTest {
 
     @Test
     public void ignoresToolsOfAConnectionThatIsNotCurrent() {
-        service.activate(config(List.of("search=" + url()), List.of("search"), List.of()));
+        put("search", update(url(), true));
         waitForAssert(() -> assertEquals(Set.of("mcp:search:echo", "mcp:search:fail"), uids()));
-        McpServerConfig config = new McpServerConfig("search", URI.create(url()), null, true, false, false);
-        McpServerConnection disposed = new McpServerConnection(config, service, mock(ScheduledExecutorService.class),
-                Runnable::run, Duration.ofMinutes(1), Duration.ofSeconds(1));
+        McpServerConfig config = new McpServerConfig("search", URI.create(url()), true, false, false, null, null, null);
+        McpServerConnection disposed = new McpServerConnection(config, null, service,
+                mock(ScheduledExecutorService.class), Runnable::run, Duration.ofMinutes(1), Duration.ofSeconds(1));
         disposed.dispose();
 
         service.toolsListed(disposed, List.of(McpSchema.Tool.builder("late", SCHEMA).build()));
@@ -279,12 +371,271 @@ public class McpClientServiceTest extends JavaTest {
 
     @Test
     public void deactivateRemovesAllTools() {
-        service.activate(config(List.of("search=" + url()), List.of("search"), List.of()));
+        put("search", update(url(), true));
         waitForAssert(() -> assertEquals(2, uids().size()));
 
         service.deactivate();
 
         assertEquals(Set.of(), uids());
+    }
+
+    @Test
+    public void logsInWithARegisteredClient() throws Exception {
+        acceptTokensFrom(1);
+        put("search", update(url(), true));
+        waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
+        assertFalse(info("search").loggedIn());
+
+        String loginUrl = service.startLogin("search", CALLBACK_URL);
+
+        assertTrue(loginUrl.startsWith(authorizationServer.issuer() + "/authorize?"), loginUrl);
+        Map<String, String> query = query(loginUrl);
+        assertEquals("code", query.get("response_type"));
+        assertEquals("registered-1", query.get("client_id"));
+        assertEquals(CALLBACK_URL, query.get("redirect_uri"));
+        assertEquals("S256", query.get("code_challenge_method"));
+        assertEquals(url(), query.get("resource"));
+        assertEquals("tools", query.get("scope"));
+        assertEquals(1, authorizationServer.registrations.size());
+        assertTrue(authorizationServer.registrations.getFirst().contains(CALLBACK_URL));
+
+        ServerInfo server = finishLogin(query);
+
+        assertTrue(server.loggedIn());
+        waitForAssert(() -> assertEquals(Set.of("mcp:search:echo", "mcp:search:fail"), uids()));
+        assertEquals(McpServerStatus.CONNECTED, info("search").status());
+        FakeAuthorizationServer.TokenRequest tokenRequest = authorizationServer.tokenRequests.getFirst();
+        assertEquals("registered-1", tokenRequest.parameters().get("client_id"));
+        assertEquals(CALLBACK_URL, tokenRequest.parameters().get("redirect_uri"));
+        assertEquals("", tokenRequest.authorization());
+    }
+
+    @Test
+    public void reusesTheRegisteredClient() throws Exception {
+        acceptTokensFrom(1);
+        put("search", update(url(), true));
+        waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
+        service.startLogin("search", CALLBACK_URL);
+
+        Map<String, String> query = query(service.startLogin("search", CALLBACK_URL));
+
+        assertEquals("registered-1", query.get("client_id"));
+        assertEquals(1, authorizationServer.registrations.size());
+        query(service.startLogin("search", "https://other.example.com/mcp/oauth/callback"));
+        assertEquals(2, authorizationServer.registrations.size());
+    }
+
+    @Test
+    public void usesTheClientDocumentWhenTheServerAcceptsIt() throws Exception {
+        authorizationServer.clientDocumentSupported = true;
+        service.modified(Map.of("cloudUrl", CLOUD_URL + "/"));
+        acceptTokensFrom(1);
+        put("search", update(url(), true));
+        waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
+
+        String loginUrl = service.startLogin("search", CALLBACK_URL);
+
+        assertTrue(loginUrl.startsWith(CLOUD_URL + "/oauth-client/start#"), loginUrl);
+        Map<String, String> fragment = parameters(URI.create(loginUrl).getRawFragment());
+        assertEquals(CALLBACK_URL, fragment.get("return"));
+        String authorize = Objects.requireNonNull(fragment.get("authorize"));
+        assertTrue(authorize.startsWith(authorizationServer.issuer() + "/authorize?"), authorize);
+        Map<String, String> query = query(authorize);
+        assertEquals(CLOUD_URL + "/oauth-client/openhab.json", query.get("client_id"));
+        assertEquals(CLOUD_URL + "/oauth-client/return", query.get("redirect_uri"));
+        assertEquals(List.of(), authorizationServer.registrations);
+
+        finishLogin(query);
+
+        waitForAssert(() -> assertEquals(2, uids().size()));
+        assertEquals(CLOUD_URL + "/oauth-client/return",
+                authorizationServer.tokenRequests.getFirst().parameters().get("redirect_uri"));
+    }
+
+    @Test
+    public void registersAClientWhenTheClientDocumentIsOff() throws Exception {
+        authorizationServer.clientDocumentSupported = true;
+        service.modified(Map.of("clientDocument", false));
+        acceptTokensFrom(1);
+        put("search", update(url(), true));
+        waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
+
+        Map<String, String> query = query(service.startLogin("search", CALLBACK_URL));
+
+        assertEquals("registered-1", query.get("client_id"));
+    }
+
+    @Test
+    public void usesTheEnteredClientId() throws Exception {
+        acceptTokensFrom(1);
+        put("search", new ServerUpdate(url(), true, false, false, "my-client", null, "my-secret"));
+        waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
+
+        Map<String, String> query = query(service.startLogin("search", CALLBACK_URL));
+
+        assertEquals("my-client", query.get("client_id"));
+        assertEquals(List.of(), authorizationServer.registrations);
+        finishLogin(query);
+        // The server only lists "none", so the secret is sent in the form.
+        FakeAuthorizationServer.TokenRequest tokenRequest = authorizationServer.tokenRequests.getFirst();
+        assertEquals("my-secret", tokenRequest.parameters().get("client_secret"));
+        assertTrue(info("search").config().clientSecret() != null);
+    }
+
+    @Test
+    public void refreshesARefusedAccessToken() throws Exception {
+        acceptTokensFrom(1);
+        put("search", update(url(), true));
+        waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
+        finishLogin(query(service.startLogin("search", CALLBACK_URL)));
+        waitForAssert(() -> assertEquals(2, uids().size()));
+
+        acceptTokensFrom(2);
+
+        assertEquals("hello", tool("mcp:search:echo").call(Map.of("text", "hello"), CONTEXT));
+        FakeAuthorizationServer.TokenRequest refresh = authorizationServer.tokenRequests.getLast();
+        assertEquals("refresh_token", refresh.parameters().get("grant_type"));
+        assertEquals(url(), refresh.parameters().get("resource"));
+        assertTrue(authorizations().contains("Bearer at-2"));
+    }
+
+    @Test
+    public void needsALoginWhenTheRefreshIsRefused() throws Exception {
+        acceptTokensFrom(1);
+        put("search", update(url(), true));
+        waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
+        finishLogin(query(service.startLogin("search", CALLBACK_URL)));
+        waitForAssert(() -> assertEquals(2, uids().size()));
+
+        acceptedAuthorization = authorization -> false;
+        authorizationServer.refreshRefused = true;
+
+        assertThrows(ToolException.class, () -> tool("mcp:search:echo").call(Map.of("text", "hello"), CONTEXT));
+        waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
+        assertEquals(Set.of(), uids());
+        assertFalse(info("search").loggedIn());
+    }
+
+    @Test
+    public void logoutRemovesTheTokens() throws Exception {
+        acceptTokensFrom(1);
+        put("search", update(url(), true));
+        waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
+        finishLogin(query(service.startLogin("search", CALLBACK_URL)));
+        waitForAssert(() -> assertEquals(2, uids().size()));
+
+        ServerInfo server = Objects.requireNonNull(service.logout("search"));
+
+        assertFalse(server.loggedIn());
+        waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
+        assertEquals(Set.of(), uids());
+    }
+
+    @Test
+    public void changingTheUrlLogsOut() throws Exception {
+        acceptTokensFrom(1);
+        put("search", update(url(), true));
+        waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
+        finishLogin(query(service.startLogin("search", CALLBACK_URL)));
+        assertTrue(info("search").loggedIn());
+
+        put("search", update(url() + "?changed", true));
+
+        assertFalse(info("search").loggedIn());
+    }
+
+    @Test
+    public void refusesALoginAnswerFromAnotherIssuer() throws Exception {
+        acceptTokensFrom(1);
+        put("search", update(url(), true));
+        waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
+        Map<String, String> query = query(service.startLogin("search", CALLBACK_URL));
+        String code = authorizationServer.issueCode(Objects.requireNonNull(query.get("code_challenge")));
+
+        assertThrows(McpLoginException.class,
+                () -> service.finishLogin(code, query.get("state"), "https://evil.example.com", null, null));
+        // A login can only be finished once.
+        assertThrows(McpLoginException.class,
+                () -> service.finishLogin(code, query.get("state"), authorizationServer.issuer(), null, null));
+        assertFalse(info("search").loggedIn());
+        assertEquals(List.of(), authorizationServer.tokenRequests);
+    }
+
+    @Test
+    public void refusesALoginAnswerWithoutTheIssuer() throws Exception {
+        acceptTokensFrom(1);
+        put("search", update(url(), true));
+        waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
+        Map<String, String> query = query(service.startLogin("search", CALLBACK_URL));
+        String code = authorizationServer.issueCode(Objects.requireNonNull(query.get("code_challenge")));
+
+        assertThrows(McpLoginException.class, () -> service.finishLogin(code, query.get("state"), null, null, null));
+    }
+
+    @Test
+    public void reportsAnUnknownLoginAndAnError() throws Exception {
+        McpLoginException unknown = assertThrows(McpLoginException.class,
+                () -> service.finishLogin("code", "unknown", null, null, null));
+        assertTrue(Objects.requireNonNull(unknown.getMessage()).contains("unknown or has expired"));
+
+        acceptTokensFrom(1);
+        put("search", update(url(), true));
+        waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
+        Map<String, String> query = query(service.startLogin("search", CALLBACK_URL));
+        McpLoginException denied = assertThrows(McpLoginException.class, () -> service.finishLogin(null,
+                query.get("state"), authorizationServer.issuer(), "access_denied", "The user said no."));
+        assertTrue(Objects.requireNonNull(denied.getMessage()).contains("The user said no."));
+    }
+
+    @Test
+    public void refusesAnAuthorizationServerWithoutPkce() {
+        authorizationServer.pkceSupported = false;
+        acceptTokensFrom(1);
+        put("search", update(url(), true));
+        waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
+
+        McpLoginException exception = assertThrows(McpLoginException.class,
+                () -> service.startLogin("search", CALLBACK_URL));
+        assertTrue(Objects.requireNonNull(exception.getMessage()).contains("PKCE"));
+    }
+
+    @Test
+    public void refusesMetadataOfAnotherIssuer() {
+        authorizationServer.metadataIssuer = "https://evil.example.com";
+        acceptTokensFrom(1);
+        put("search", update(url(), true));
+        waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
+
+        assertThrows(McpLoginException.class, () -> service.startLogin("search", CALLBACK_URL));
+    }
+
+    private void acceptTokensFrom(int first) {
+        acceptedAuthorization = authorization -> authorization.startsWith("Bearer at-")
+                && Integer.parseInt(authorization.substring("Bearer at-".length())) >= first;
+    }
+
+    private ServerInfo finishLogin(Map<String, String> query) throws McpLoginException {
+        String code = authorizationServer.issueCode(Objects.requireNonNull(query.get("code_challenge")));
+        return service.finishLogin(code, query.get("state"), authorizationServer.issuer(), null, null);
+    }
+
+    private McpClientService createService() {
+        McpClientService service = new McpClientService(storageService, oauthFactory, httpClient, Clock.systemUTC(),
+                Duration.ofMillis(200), Duration.ofMillis(100));
+        service.activate(Map.of());
+        return service;
+    }
+
+    private void put(String id, ServerUpdate update) {
+        service.putServer(id, update);
+    }
+
+    private static ServerUpdate update(String url, boolean enabled) {
+        return new ServerUpdate(url, enabled, false, false, null, null, null);
+    }
+
+    private ServerInfo info(String id) {
+        return Objects.requireNonNull(service.getServer(id));
     }
 
     private void startMcpServer() {
@@ -324,20 +675,20 @@ public class McpClientServiceTest extends JavaTest {
         return Objects.requireNonNull(mcpServer);
     }
 
+    private String baseUrl() {
+        return "http://127.0.0.1:" + port;
+    }
+
     private String url() {
-        return "http://127.0.0.1:" + port + "/mcp";
+        return baseUrl() + "/mcp";
     }
 
     private String url(String path) {
-        return "http://127.0.0.1:" + port + "/" + path + "/mcp";
+        return baseUrl() + "/" + path + "/mcp";
     }
 
     private List<String> authorizations() {
         return requests.stream().map(Request::authorization).toList();
-    }
-
-    private static Map<String, Object> config(List<String> servers, List<String> enabled, List<String> tokens) {
-        return Map.of("servers", servers, "enabled", enabled, "tokens", tokens);
     }
 
     private Set<String> uids() {
@@ -353,6 +704,20 @@ public class McpClientServiceTest extends JavaTest {
         ProviderChangeListener<Tool> listener = mock(ProviderChangeListener.class);
         service.addProviderChangeListener(listener);
         return listener;
+    }
+
+    private static Map<String, String> query(String url) {
+        return parameters(URI.create(url).getRawQuery());
+    }
+
+    private static Map<String, String> parameters(String text) {
+        Map<String, String> parameters = new HashMap<>();
+        for (String parameter : text.split("&")) {
+            String[] parts = parameter.split("=", 2);
+            parameters.put(URLDecoder.decode(parts[0], StandardCharsets.UTF_8),
+                    URLDecoder.decode(parts[1], StandardCharsets.UTF_8));
+        }
+        return parameters;
     }
 
     // Passes requests to the current MCP server, so a test can replace the server without giving up the port.

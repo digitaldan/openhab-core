@@ -14,16 +14,16 @@ package org.openhab.core.io.mcp.client.internal;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.time.Clock;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -32,11 +32,14 @@ import java.util.regex.Pattern;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.eclipse.jetty.client.HttpClient;
+import org.openhab.core.auth.client.oauth2.OAuthFactory;
 import org.openhab.core.common.ThreadPoolManager;
 import org.openhab.core.common.registry.AbstractProvider;
-import org.openhab.core.config.core.ConfigOptionProvider;
 import org.openhab.core.config.core.ConfigurableService;
-import org.openhab.core.config.core.ParameterOption;
+import org.openhab.core.io.net.http.HttpClientFactory;
+import org.openhab.core.storage.Storage;
+import org.openhab.core.storage.StorageService;
 import org.openhab.core.tool.Tool;
 import org.openhab.core.tool.ToolProvider;
 import org.osgi.framework.Constants;
@@ -44,36 +47,67 @@ import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Deactivate;
 import org.osgi.service.component.annotations.Modified;
+import org.osgi.service.component.annotations.Reference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import io.modelcontextprotocol.spec.McpSchema;
 
 /**
- * The {@link McpClientService} connects to the configured MCP servers and provides their tools to the
- * {@link org.openhab.core.tool.ToolRegistry}.
+ * The {@link McpClientService} manages the MCP servers, connects to the enabled ones and provides their tools to the
+ * {@link org.openhab.core.tool.ToolRegistry}. It also logs in to servers that need OAuth.
  *
  * @author Dan Cunningham - Initial contribution
  */
 @NonNullByDefault
-@Component(service = { ToolProvider.class, ConfigOptionProvider.class }, immediate = true, //
+@Component(service = { ToolProvider.class, McpClientService.class }, immediate = true, //
         configurationPid = McpClientService.CONFIGURATION_PID, //
         property = Constants.SERVICE_PID + "=" + McpClientService.CONFIGURATION_PID)
 @ConfigurableService(category = "system", label = "MCP Client", description_uri = McpClientService.CONFIG_URI)
-public class McpClientService extends AbstractProvider<Tool>
-        implements ToolProvider, ConfigOptionProvider, McpServerConnection.Listener {
+public class McpClientService extends AbstractProvider<Tool> implements ToolProvider, McpServerConnection.Listener {
+
+    /**
+     * An MCP server with the state of its connection.
+     *
+     * @param config the configuration
+     * @param status the status of the connection
+     * @param statusMessage a short reason for the status, or {@code null}
+     * @param toolCount the number of tools the server provides
+     * @param loggedIn whether there are OAuth tokens for the server
+     */
+    public record ServerInfo(McpServerConfig config, McpServerStatus status, @Nullable String statusMessage,
+            int toolCount, boolean loggedIn) {
+    }
+
+    /**
+     * A change of an MCP server.
+     *
+     * @param url the URL of the server
+     * @param enabled whether to connect to the server
+     * @param adminOnly whether only administrators may use its tools
+     * @param alwaysConfirm whether every call of its tools must be confirmed
+     * @param clientId the OAuth client id, or {@code null} to find one
+     * @param token the access token: {@code null} keeps the stored one, an empty string removes it
+     * @param clientSecret the OAuth client secret: {@code null} keeps the stored one, an empty string removes it
+     */
+    public record ServerUpdate(String url, boolean enabled, boolean adminOnly, boolean alwaysConfirm,
+            @Nullable String clientId, @Nullable String token, @Nullable String clientSecret) {
+
+        @Override
+        public String toString() {
+            return "ServerUpdate[url=" + url + ", enabled=" + enabled + ", clientId=" + clientId + "]";
+        }
+    }
 
     public static final String CONFIGURATION_PID = "org.openhab.mcpclient";
     static final String CONFIG_URI = "system:mcpclient";
-    static final String KEY_SERVERS = "servers";
-    static final String KEY_ENABLED = "enabled";
-    static final String KEY_ADMIN_ONLY = "adminOnly";
-    static final String KEY_ALWAYS_CONFIRM = "alwaysConfirm";
-    static final String KEY_TOKENS = "tokens";
+    static final String KEY_CLIENT_DOCUMENT = "clientDocument";
+    static final String KEY_CLOUD_URL = "cloudUrl";
+    static final String DEFAULT_CLOUD_URL = "https://myopenhab.org";
+    static final String SERVER_STORAGE = "mcp_servers";
+    static final String OAUTH_STORAGE = "mcp_oauth";
 
-    private static final Pattern SERVER_ID = Pattern.compile("[A-Za-z0-9_-]+");
-    private static final Pattern IPV4_LOOPBACK = Pattern.compile("127\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}");
-    private static final Set<String> SERVER_OPTION_KEYS = Set.of(KEY_ENABLED, KEY_ADMIN_ONLY, KEY_ALWAYS_CONFIRM);
+    private static final Pattern SERVER_ID = Pattern.compile("[A-Za-z0-9_-]{1,64}");
     private static final String THREAD_POOL_NAME = "mcp-client";
     private static final Duration PING_INTERVAL = Duration.ofMinutes(1);
     private static final Duration RETRY_DELAY = Duration.ofSeconds(5);
@@ -82,69 +116,188 @@ public class McpClientService extends AbstractProvider<Tool>
 
     private final ScheduledExecutorService scheduler = ThreadPoolManager.getScheduledPool(THREAD_POOL_NAME);
     private final ExecutorService httpExecutor = ThreadPoolManager.getPool(THREAD_POOL_NAME + "-http");
+    private final Storage<McpServerConfig> servers;
+    private final McpOAuth oauth;
     private final Duration pingInterval;
     private final Duration retryDelay;
 
+    // Guarded by this object.
     private final Map<String, McpServerConnection> connections = new HashMap<>();
     private final Map<String, McpTool> tools = new ConcurrentHashMap<>();
-    private volatile List<McpServerConfig> servers = List.of();
+    private boolean active;
 
-    public McpClientService() {
-        this(PING_INTERVAL, RETRY_DELAY);
+    @Activate
+    public McpClientService(@Reference StorageService storageService, @Reference OAuthFactory oauthFactory,
+            @Reference HttpClientFactory httpClientFactory, Map<String, Object> config) {
+        this(storageService, oauthFactory, httpClientFactory.getCommonHttpClient(), Clock.systemUTC(), PING_INTERVAL,
+                RETRY_DELAY);
+        activate(config);
     }
 
-    McpClientService(Duration pingInterval, Duration retryDelay) {
+    McpClientService(StorageService storageService, OAuthFactory oauthFactory, HttpClient httpClient, Clock clock,
+            Duration pingInterval, Duration retryDelay) {
+        ClassLoader classLoader = McpClientService.class.getClassLoader();
+        this.servers = storageService.getStorage(SERVER_STORAGE, classLoader);
+        this.oauth = new McpOAuth(oauthFactory, new McpOAuthDiscovery(httpClient),
+                storageService.getStorage(OAUTH_STORAGE, classLoader), clock);
         this.pingInterval = pingInterval;
         this.retryDelay = retryDelay;
     }
 
-    @Activate
-    protected void activate(Map<String, Object> config) {
+    synchronized void activate(Map<String, Object> config) {
+        active = true;
         modified(config);
+        servers.getKeys().forEach(this::apply);
     }
 
     @Modified
-    protected synchronized void modified(Map<String, Object> config) {
-        List<McpServerConfig> servers = parseServers(config);
-        this.servers = servers;
-        Map<String, McpServerConfig> enabledServers = new LinkedHashMap<>();
-        servers.stream().filter(McpServerConfig::enabled).forEach(server -> enabledServers.put(server.id(), server));
-
-        Iterator<McpServerConnection> iterator = connections.values().iterator();
-        while (iterator.hasNext()) {
-            McpServerConnection connection = iterator.next();
-            if (!connection.getConfig().equals(enabledServers.get(connection.getId()))) {
-                iterator.remove();
-                connection.dispose();
-                removeTools(connection.getId());
-            }
-        }
-        for (McpServerConfig server : enabledServers.values()) {
-            if (!connections.containsKey(server.id())) {
-                if (server.token() != null && sendsTokenUnencrypted(server.url())) {
-                    logger.warn("The access token of MCP server '{}' is sent unencrypted, as its URL uses http and "
-                            + "a host other than this machine", server.id());
-                }
-                McpServerConnection connection = new McpServerConnection(server, this, scheduler, httpExecutor,
-                        pingInterval, retryDelay);
-                connections.put(server.id(), connection);
-                connection.start();
-            }
-        }
+    protected void modified(Map<String, Object> config) {
+        boolean clientDocument = !"false".equalsIgnoreCase(String.valueOf(config.get(KEY_CLIENT_DOCUMENT)));
+        Object cloudUrl = config.get(KEY_CLOUD_URL);
+        oauth.setCloudUrl(!clientDocument ? null
+                : cloudUrl == null || cloudUrl.toString().isBlank() ? DEFAULT_CLOUD_URL : cloudUrl.toString());
     }
 
     @Deactivate
     protected synchronized void deactivate() {
+        active = false;
         connections.values().forEach(connection -> {
             connection.dispose();
             removeTools(connection.getId());
         });
         connections.clear();
+        oauth.dispose();
     }
 
     @Override
     public Collection<Tool> getAll() {
         return List.copyOf(tools.values());
+    }
+
+    /**
+     * Returns all servers, sorted by id.
+     *
+     * @return the servers
+     */
+    public synchronized List<ServerInfo> getServers() {
+        return servers.getValues().stream().filter(Objects::nonNull).map(this::info)
+                .sorted(Comparator.comparing(info -> info.config().id())).toList();
+    }
+
+    /**
+     * Returns a server.
+     *
+     * @param id the server id
+     * @return the server, or {@code null} if there is none with this id
+     */
+    public synchronized @Nullable ServerInfo getServer(String id) {
+        McpServerConfig config = servers.get(id);
+        return config == null ? null : info(config);
+    }
+
+    /**
+     * Adds or changes a server and connects to it if it is enabled. Changing the URL or the client id removes the
+     * OAuth tokens of the server.
+     *
+     * @param id the server id
+     * @param update the server settings
+     * @return the server
+     * @throws IllegalArgumentException if the id or the URL is not valid
+     */
+    public synchronized ServerInfo putServer(String id, ServerUpdate update) {
+        if (!SERVER_ID.matcher(id).matches()) {
+            throw new IllegalArgumentException(
+                    "The id may only contain letters, digits, _ and -, and at most 64 characters.");
+        }
+        URI url = parseUrl(update.url());
+        McpServerConfig old = servers.get(id);
+        McpServerConfig config = new McpServerConfig(id, url, update.enabled(), update.adminOnly(),
+                update.alwaysConfirm(), secret(update.token(), old == null ? null : old.token()),
+                blankToNull(update.clientId()), secret(update.clientSecret(), old == null ? null : old.clientSecret()));
+        if (old != null && (!old.url().equals(config.url()) || !Objects.equals(old.clientId(), config.clientId()))) {
+            oauth.forget(id);
+        }
+        servers.put(id, config);
+        apply(id);
+        return info(config);
+    }
+
+    /**
+     * Removes a server and everything kept for it.
+     *
+     * @param id the server id
+     * @return {@code true} if there was a server with this id
+     */
+    public synchronized boolean removeServer(String id) {
+        if (servers.remove(id) == null) {
+            return false;
+        }
+        oauth.forget(id);
+        apply(id);
+        return true;
+    }
+
+    /**
+     * Starts an OAuth login to a server.
+     *
+     * @param id the server id
+     * @param callbackUrl the address of the Main UI page that finishes the login
+     * @return the URL to open in the browser
+     * @throws McpLoginException if the login cannot be started; the message says why
+     */
+    public String startLogin(String id, String callbackUrl) throws McpLoginException {
+        McpServerConfig config;
+        String challenge;
+        synchronized (this) {
+            config = servers.get(id);
+            McpServerConnection connection = connections.get(id);
+            challenge = connection == null ? null : connection.getChallenge();
+        }
+        if (config == null) {
+            throw new McpLoginException("There is no MCP server with the id " + id + ".");
+        }
+        return oauth.startLogin(config, callbackUrl, challenge);
+    }
+
+    /**
+     * Finishes an OAuth login and connects to the server again.
+     *
+     * @param code the authorization code, or {@code null} if there is none
+     * @param state the state
+     * @param iss the issuer, or {@code null} if it was not sent
+     * @param error the error code, or {@code null} if there was no error
+     * @param errorDescription the error description, or {@code null} if there is none
+     * @return the server
+     * @throws McpLoginException if the login failed; the message says why
+     */
+    public ServerInfo finishLogin(@Nullable String code, @Nullable String state, @Nullable String iss,
+            @Nullable String error, @Nullable String errorDescription) throws McpLoginException {
+        McpOAuth.Login login = oauth.finishLogin(code, state, iss, error, errorDescription);
+        synchronized (this) {
+            McpServerConfig config = servers.get(login.serverId());
+            if (config == null || !config.url().equals(login.serverUrl())) {
+                oauth.logout(login.serverId());
+                throw new McpLoginException("The server was changed or removed during the login.");
+            }
+            restart(login.serverId());
+            return info(config);
+        }
+    }
+
+    /**
+     * Removes the OAuth tokens of a server.
+     *
+     * @param id the server id
+     * @return the server, or {@code null} if there is none with this id
+     */
+    public synchronized @Nullable ServerInfo logout(String id) {
+        McpServerConfig config = servers.get(id);
+        if (config == null) {
+            return null;
+        }
+        oauth.logout(id);
+        restart(id);
+        return info(config);
     }
 
     // Listeners are notified while holding the lock, so that a late tool list cannot add tools of a removed server.
@@ -187,58 +340,55 @@ public class McpClientService extends AbstractProvider<Tool>
         }
     }
 
-    @Override
-    public @Nullable Collection<ParameterOption> getParameterOptions(URI uri, String param, @Nullable String context,
-            @Nullable Locale locale) {
-        if (CONFIG_URI.equals(uri.toString()) && SERVER_OPTION_KEYS.contains(param)) {
-            return servers.stream().map(server -> new ParameterOption(server.id(), server.id())).toList();
+    // Callers hold the lock of this object.
+    private void apply(String id) {
+        McpServerConfig config = active ? servers.get(id) : null;
+        McpServerConnection connection = connections.get(id);
+        if (connection != null && (config == null || !connection.getConfig().equals(config))) {
+            stop(connection);
+            connection = null;
         }
-        return null;
+        if (connection == null && config != null && config.enabled()) {
+            start(config);
+        }
     }
 
-    /**
-     * Creates the server configurations from the service configuration. Servers are listed as {@code id=URL}
-     * entries and tokens as {@code id=token} entries. The ids of the servers to connect to, of the admin only servers
-     * and of the servers whose tools always need confirmation are given in separate lists. Invalid server entries are
-     * logged and skipped.
-     *
-     * @param config the service configuration
-     * @return the servers, in the order they are listed
-     */
-    List<McpServerConfig> parseServers(Map<String, ?> config) {
-        Set<String> enabled = Set.copyOf(values(config.get(KEY_ENABLED)));
-        Set<String> adminOnly = Set.copyOf(values(config.get(KEY_ADMIN_ONLY)));
-        Set<String> alwaysConfirm = Set.copyOf(values(config.get(KEY_ALWAYS_CONFIRM)));
-        Map<String, String> tokens = new HashMap<>();
-        for (String entry : values(config.get(KEY_TOKENS))) {
-            String[] parts = entry.split("=", 2);
-            if (parts.length == 2 && !parts[1].isBlank()) {
-                tokens.put(parts[0].trim(), parts[1].trim());
-            } else {
-                logger.warn("Ignoring an MCP server access token that is not given as id=token");
-            }
+    // Connects again with the current tokens. Callers hold the lock of this object.
+    private void restart(String id) {
+        McpServerConnection connection = connections.get(id);
+        if (connection != null) {
+            stop(connection);
         }
+        apply(id);
+    }
 
-        Map<String, McpServerConfig> servers = new LinkedHashMap<>();
-        for (String entry : values(config.get(KEY_SERVERS))) {
-            String[] parts = entry.split("=", 2);
-            String id = parts[0].trim();
-            if (parts.length != 2 || !SERVER_ID.matcher(id).matches()) {
-                logger.warn("Ignoring MCP server '{}', as it is not given as id=URL with an id of letters, digits, "
-                        + "_ and -", id);
-                continue;
-            }
-            URI url = parseUrl(parts[1].trim());
-            if (url == null) {
-                logger.warn("Ignoring MCP server '{}', as its URL is not a valid http or https URL", id);
-            } else if (servers.containsKey(id)) {
-                logger.warn("Ignoring the second MCP server with id '{}'", id);
-            } else {
-                servers.put(id, new McpServerConfig(id, url, tokens.get(id), enabled.contains(id),
-                        adminOnly.contains(id), alwaysConfirm.contains(id)));
-            }
+    // Callers hold the lock of this object.
+    private void start(McpServerConfig config) {
+        if (config.token() != null && sendsTokenUnencrypted(config.url())) {
+            logger.warn("The access token of MCP server '{}' is sent unencrypted, as its URL uses http and a host "
+                    + "other than this machine", config.id());
         }
-        return List.copyOf(servers.values());
+        McpServerConnection connection = new McpServerConnection(config, oauth.tokens(config.id()), this, scheduler,
+                httpExecutor, pingInterval, retryDelay);
+        connections.put(config.id(), connection);
+        connection.start();
+    }
+
+    // Callers hold the lock of this object.
+    private void stop(McpServerConnection connection) {
+        connections.remove(connection.getId());
+        connection.dispose();
+        removeTools(connection.getId());
+    }
+
+    // Callers hold the lock of this object.
+    private ServerInfo info(McpServerConfig config) {
+        McpServerConnection connection = connections.get(config.id());
+        McpServerConnection.Status status = !config.enabled() || connection == null
+                ? new McpServerConnection.Status(McpServerStatus.DISABLED, null)
+                : connection.getStatus();
+        return new ServerInfo(config, status.status(), status.message(), toolsOf(config.id()).size(),
+                oauth.isLoggedIn(config.id()));
     }
 
     private void removeTools(String serverId) {
@@ -252,45 +402,29 @@ public class McpClientService extends AbstractProvider<Tool>
         return tools.values().stream().filter(tool -> tool.getServerId().equals(serverId)).toList();
     }
 
-    private static @Nullable URI parseUrl(String text) {
+    private static URI parseUrl(String text) {
         try {
-            URI url = new URI(text);
+            URI url = new URI(text.strip());
             String scheme = url.getScheme();
             if (scheme != null && Set.of("http", "https").contains(scheme.toLowerCase(Locale.ROOT))
-                    && url.getHost() != null) {
+                    && url.getHost() != null && url.getRawFragment() == null) {
                 return url;
             }
         } catch (URISyntaxException e) {
-            return null;
+            // reported below
         }
-        return null;
+        throw new IllegalArgumentException("The URL must be an http or https URL.");
+    }
+
+    private static @Nullable String secret(@Nullable String update, @Nullable String old) {
+        return update == null ? old : blankToNull(update);
+    }
+
+    private static @Nullable String blankToNull(@Nullable String text) {
+        return text == null || text.isBlank() ? null : text.strip();
     }
 
     private static boolean sendsTokenUnencrypted(URI url) {
-        String host = String.valueOf(url.getHost()).toLowerCase(Locale.ROOT);
-        boolean loopback = "localhost".equals(host) || "[::1]".equals(host) || "[0:0:0:0:0:0:0:1]".equals(host)
-                || IPV4_LOOPBACK.matcher(host).matches();
-        return "http".equalsIgnoreCase(url.getScheme()) && !loopback;
-    }
-
-    private static List<String> values(@Nullable Object value) {
-        Iterable<?> items;
-        if (value instanceof Iterable<?> iterable) {
-            items = iterable;
-        } else if (value instanceof Object[] array) {
-            items = Arrays.asList(array);
-        } else if (value instanceof String text) {
-            items = Arrays.asList(text.split(","));
-        } else {
-            return List.of();
-        }
-        List<String> values = new ArrayList<>();
-        for (Object item : items) {
-            String text = item == null ? "" : item.toString().trim();
-            if (!text.isEmpty()) {
-                values.add(text);
-            }
-        }
-        return values;
+        return "http".equalsIgnoreCase(url.getScheme()) && !McpOAuthDiscovery.isLoopback(url);
     }
 }

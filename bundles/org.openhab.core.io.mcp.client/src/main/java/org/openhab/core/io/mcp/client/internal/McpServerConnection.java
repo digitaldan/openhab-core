@@ -13,6 +13,7 @@
 package org.openhab.core.io.mcp.client.internal;
 
 import java.net.ConnectException;
+import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -36,6 +37,8 @@ import org.slf4j.LoggerFactory;
 import io.modelcontextprotocol.client.McpClient;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
+import io.modelcontextprotocol.client.transport.McpHttpClientTransportAuthorizationException;
+import io.modelcontextprotocol.client.transport.customizer.McpHttpClientTransportAuthorizationErrorHandler;
 import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.json.jackson3.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.json.schema.JsonSchemaValidator;
@@ -48,6 +51,8 @@ import io.modelcontextprotocol.spec.McpSchema.InitializeResult;
 import io.modelcontextprotocol.spec.McpSchema.ListToolsResult;
 import io.modelcontextprotocol.spec.McpSchema.ServerCapabilities;
 import io.modelcontextprotocol.util.ToolNameValidator;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -55,6 +60,10 @@ import tools.jackson.databind.json.JsonMapper;
  * {@link Listener}. It lists the tools again when the server says they changed or when the client had to start a new
  * session, pings the server to find out when it is gone, and reconnects with an increasing delay. At most
  * {@value #MAX_TOOLS} tools are taken from a server.
+ * <p>
+ * It sends the access token of the configuration or, without one, the OAuth access token of the server. When the
+ * server refuses an OAuth token, the token is refreshed and the request sent once more. A server that still refuses,
+ * or that wants a token when there is none, needs a login: the connection then waits for one instead of reconnecting.
  *
  * @author Dan Cunningham - Initial contribution
  */
@@ -85,6 +94,16 @@ class McpServerConnection {
         void disconnected(McpServerConnection connection);
     }
 
+    /**
+     * The status of the connection.
+     *
+     * @param status the status
+     * @param message a short reason for {@link McpServerStatus#ERROR} and {@link McpServerStatus#LOGIN_REQUIRED}, or
+     *            {@code null}
+     */
+    record Status(McpServerStatus status, @Nullable String message) {
+    }
+
     /** The time the client waits for the answer to a request. */
     static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(60);
 
@@ -107,6 +126,7 @@ class McpServerConnection {
     private final Logger logger = LoggerFactory.getLogger(McpServerConnection.class);
 
     private final McpServerConfig config;
+    private final McpOAuth.@Nullable Tokens tokens;
     private final Listener listener;
     private final ScheduledExecutorService scheduler;
     private final Executor httpExecutor;
@@ -129,20 +149,25 @@ class McpServerConnection {
     private boolean listed;
     private boolean listingFailed;
     private boolean disposed;
+    private volatile Status status = new Status(McpServerStatus.CONNECTING, null);
+    // The WWW-Authenticate header of the last 401 or 403 response.
+    private volatile @Nullable String challenge;
 
     /**
      * Creates a connection. It connects once {@link #start()} is called.
      *
      * @param config the server configuration
+     * @param tokens the OAuth tokens to send, or {@code null} to send the token of the configuration, if any
      * @param listener the listener for the tools of the server
      * @param scheduler the scheduler for connecting, listing tools and pinging, which may block
      * @param httpExecutor the executor of the HTTP client
      * @param pingInterval the time between pings
      * @param retryDelay the delay before the first retry, doubled after each failure
      */
-    McpServerConnection(McpServerConfig config, Listener listener, ScheduledExecutorService scheduler,
-            Executor httpExecutor, Duration pingInterval, Duration retryDelay) {
+    McpServerConnection(McpServerConfig config, McpOAuth.@Nullable Tokens tokens, Listener listener,
+            ScheduledExecutorService scheduler, Executor httpExecutor, Duration pingInterval, Duration retryDelay) {
         this.config = config;
+        this.tokens = config.token() == null ? tokens : null;
         this.listener = listener;
         this.scheduler = scheduler;
         this.httpExecutor = httpExecutor;
@@ -166,6 +191,25 @@ class McpServerConnection {
      */
     McpServerConfig getConfig() {
         return config;
+    }
+
+    /**
+     * Returns the status of the connection.
+     *
+     * @return the status
+     */
+    Status getStatus() {
+        return status;
+    }
+
+    /**
+     * Returns the {@code WWW-Authenticate} header of the last 401 or 403 response of the server.
+     *
+     * @return the header, or {@code null} if there was none
+     */
+    @Nullable
+    String getChallenge() {
+        return challenge;
     }
 
     /**
@@ -216,6 +260,15 @@ class McpServerConnection {
                     message == null || message.isBlank() ? "The MCP server returned an error." : message, e);
         } catch (RuntimeException e) {
             logger.debug("Calling tool '{}' of MCP server '{}' failed", name, getId(), e);
+            if (authorizationStatus(e) != null) {
+                // Handled like a lost connection, which must hold the work lock.
+                scheduler.execute(() -> {
+                    synchronized (workLock) {
+                        lost(client, e);
+                    }
+                });
+                throw new ToolException("The MCP server '" + getId() + "' refused the access.", e);
+            }
             throw new ToolException("The MCP server '" + getId() + "' did not answer.", e);
         }
     }
@@ -237,7 +290,7 @@ class McpServerConnection {
                 result = newClient.initialize();
             } catch (RuntimeException e) {
                 newClient.close();
-                retry(e, false);
+                failed(e, false);
                 return;
             }
             boolean accepted;
@@ -330,6 +383,7 @@ class McpServerConnection {
             listed = true;
             listingFailed = false;
             failures = 0;
+            status = new Status(McpServerStatus.CONNECTED, null);
             cancelListJob(false);
         }
         if (connected) {
@@ -417,6 +471,7 @@ class McpServerConnection {
             }
             firstFailure = !listingFailed;
             listingFailed = true;
+            status = new Status(McpServerStatus.ERROR, "Cannot list the tools: " + reason(e));
             delay = nextRetryDelay();
             // The caller may be the list job itself, which must not interrupt its own thread.
             cancelListJob(false);
@@ -448,10 +503,24 @@ class McpServerConnection {
             lostClient.close();
         }
         listener.disconnected(this);
-        retry(e, wasConnected);
+        failed(e, wasConnected);
     }
 
-    private void retry(Exception e, boolean wasConnected) {
+    // A server that needs a login is not tried again, as only a login can change its answer.
+    private void failed(Exception e, boolean wasConnected) {
+        Status authorization = authorizationStatus(e);
+        if (authorization != null && authorization.status() == McpServerStatus.LOGIN_REQUIRED) {
+            synchronized (this) {
+                if (disposed) {
+                    return;
+                }
+                status = authorization;
+            }
+            logger.info("MCP server '{}' needs a login: {}", getId(), authorization.message());
+            logger.debug("MCP server '{}' refused the access", getId(), e);
+            return;
+        }
+        String reason = authorization == null ? reason(e) : String.valueOf(authorization.message());
         long delay;
         boolean firstFailure;
         synchronized (this) {
@@ -459,15 +528,55 @@ class McpServerConnection {
                 return;
             }
             firstFailure = failures == 0;
+            status = new Status(McpServerStatus.ERROR,
+                    (wasConnected ? "Lost the connection: " : "Cannot connect: ") + reason);
             delay = nextRetryDelay();
             job = scheduler.schedule(this::connect, delay, TimeUnit.MILLISECONDS);
         }
         if (wasConnected) {
-            logger.info("Lost the connection to MCP server '{}': {}", getId(), reason(e));
+            logger.info("Lost the connection to MCP server '{}': {}", getId(), reason);
         } else if (firstFailure) {
-            logger.info("Cannot connect to MCP server '{}': {}", getId(), reason(e));
+            logger.info("Cannot connect to MCP server '{}': {}", getId(), reason);
         }
         logger.debug("Reconnecting to MCP server '{}' in {} ms", getId(), delay, e);
+    }
+
+    /**
+     * Returns the status for a failure caused by the authorization.
+     *
+     * @param e the failure
+     * @return the status, or {@code null} if the failure has another cause
+     */
+    private @Nullable Status authorizationStatus(Throwable e) {
+        @Nullable
+        Throwable cause = e;
+        while (cause != null) {
+            if (cause instanceof McpLoginRequiredException) {
+                return new Status(McpServerStatus.LOGIN_REQUIRED, "Log in to use the server.");
+            }
+            if (cause instanceof McpHttpClientTransportAuthorizationException refused) {
+                int code = refused.getResponseInfo().statusCode();
+                if (config.token() != null) {
+                    return new Status(McpServerStatus.ERROR, "The server refused the access token (HTTP " + code
+                            + "). Check the token, or remove it to log in with OAuth.");
+                } else if (code == 401) {
+                    return new Status(McpServerStatus.LOGIN_REQUIRED, "Log in to use the server.");
+                } else if ("insufficient_scope".equals(McpOAuthDiscovery.Challenge.parse(challenge).error())) {
+                    return new Status(McpServerStatus.LOGIN_REQUIRED,
+                            "The server needs more permissions. Log in again to grant them.");
+                }
+                return new Status(McpServerStatus.ERROR, "The server refused the access (HTTP " + code + ").");
+            }
+            cause = cause.getCause();
+        }
+        return null;
+    }
+
+    // Called by the transport on a 401 or 403 response; returns whether to send the request again.
+    private boolean authorizationError(HttpResponse.ResponseInfo response) {
+        challenge = response.headers().firstValue("WWW-Authenticate").orElse(null);
+        McpOAuth.Tokens tokens = this.tokens;
+        return response.statusCode() == 401 && tokens != null && tokens.refreshAfterRefusal();
     }
 
     // Callers hold the lock of this object.
@@ -505,10 +614,18 @@ class McpServerConnection {
                 .endpoint(url).jsonMapper(JSON_MAPPER).connectTimeout(CONNECT_TIMEOUT)
                 .maxResponseSize(MAX_RESPONSE_SIZE).customizeClient(builder -> builder.executor(httpExecutor));
         String token = config.token();
+        McpOAuth.Tokens tokens = this.tokens;
         if (token != null) {
             transport.addHttpRequestCustomizer(
                     (request, method, uri, body, context) -> request.header("Authorization", "Bearer " + token));
+        } else if (tokens != null) {
+            // Getting the token may refresh it, which blocks.
+            transport.addAsyncHttpRequestCustomizer((request, method, uri, body, context) -> Mono
+                    .fromCallable(() -> request.header("Authorization", "Bearer " + tokens.accessToken()))
+                    .subscribeOn(Schedulers.boundedElastic()));
         }
+        transport.authorizationErrorHandler(McpHttpClientTransportAuthorizationErrorHandler
+                .fromSync((request, response, context) -> authorizationError(response)));
         return McpClient.sync(transport.build()).clientInfo(CLIENT_INFO).initializationTimeout(INITIALIZATION_TIMEOUT)
                 .requestTimeout(REQUEST_TIMEOUT).jsonSchemaValidator(SCHEMA_VALIDATOR)
                 .toolsChangeConsumer(tools -> toolsChanged()).build();

@@ -6,31 +6,24 @@
 	https://openhab.org/schemas/config-description-1.0.0.xsd">
 
 	<config-description uri="system:mcpclient">
-		<parameter name="servers" type="text" multiple="true">
-			<label>Servers</label>
-			<description>The MCP servers whose tools can be used, one per line as id=URL, e.g.
-				search=http://127.0.0.1:3000/mcp.
-				The id may only contain letters, digits, _ and -. The servers must support the
-				Streamable HTTP transport.</description>
+		<parameter name="clientDocument" type="boolean">
+			<label>Use openHAB's Client Document</label>
+			<description>Log in to MCP servers that accept it with openHAB's client document on openHAB Cloud. No openHAB
+				Cloud
+				account is needed: the login only returns through openHAB Cloud to the address you started it from.
+				When this is off,
+				or a server does not accept the document, openHAB registers itself with the server or
+				uses the client id entered for
+				the server.</description>
+			<default>true</default>
 		</parameter>
-		<parameter name="enabled" type="text" multiple="true">
-			<label>Enabled Servers</label>
-			<description>The servers to connect to. Their tools are added to the tools of openHAB.</description>
-		</parameter>
-		<parameter name="adminOnly" type="text" multiple="true">
-			<label>Admin Only Servers</label>
-			<description>The servers whose tools can only be used by administrators.</description>
-		</parameter>
-		<parameter name="alwaysConfirm" type="text" multiple="true">
-			<label>Always Confirm Servers</label>
-			<description>The servers whose tools are all treated as risky, whatever the server says about them, so calls from
-				models and sentences must be confirmed. Tools that the server does not mark as read-only or as not destructive are
-				treated as risky anyway.</description>
-		</parameter>
-		<parameter name="tokens" type="text" multiple="true">
-			<context>password</context>
-			<label>Access Tokens</label>
-			<description>The bearer tokens of the servers that need one, one per line as id=token.</description>
+		<parameter name="cloudUrl" type="text">
+			<context>url</context>
+			<label>openHAB Cloud Address</label>
+			<description>The address of the openHAB Cloud that serves openHAB's client document. Change it only if you run your
+				own openHAB Cloud.</description>
+			<default>https://myopenhab.org</default>
+			<advanced>true</advanced>
 		</parameter>
 	</config-description>
 

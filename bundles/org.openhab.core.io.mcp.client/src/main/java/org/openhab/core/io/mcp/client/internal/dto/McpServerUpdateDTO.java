@@ -1,0 +1,34 @@
+/*
+ * Copyright (c) 2010-2026 Contributors to the openHAB project
+ *
+ * See the NOTICE file(s) distributed with this work for additional
+ * information.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0
+ *
+ * SPDX-License-Identifier: EPL-2.0
+ */
+package org.openhab.core.io.mcp.client.internal.dto;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+
+/**
+ * The {@link McpServerUpdateDTO} holds the settings of an MCP server to add or change. For the token and the client
+ * secret, {@code null} keeps the stored value and an empty string removes it.
+ *
+ * @author Dan Cunningham - Initial contribution
+ */
+@Schema(name = "McpServerUpdate")
+public class McpServerUpdateDTO {
+    public String url;
+    public boolean enabled;
+    public boolean adminOnly;
+    public boolean alwaysConfirm;
+    public String clientId;
+    @Schema(description = "null keeps the stored token, an empty string removes it")
+    public String token;
+    @Schema(description = "null keeps the stored client secret, an empty string removes it")
+    public String clientSecret;
+}

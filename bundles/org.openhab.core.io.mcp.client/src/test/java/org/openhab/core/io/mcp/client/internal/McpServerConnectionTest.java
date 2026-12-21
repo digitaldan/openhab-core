@@ -280,8 +280,9 @@ public class McpServerConnectionTest {
     }
 
     private McpServerConnection connect() {
-        McpServerConfig config = new McpServerConfig("test", URI.create(server.url()), null, true, false, false);
-        McpServerConnection connection = new McpServerConnection(config, listener, scheduler, httpExecutor,
+        McpServerConfig config = new McpServerConfig("test", URI.create(server.url()), true, false, false, null, null,
+                null);
+        McpServerConnection connection = new McpServerConnection(config, null, listener, scheduler, httpExecutor,
                 Duration.ofMinutes(1), Duration.ofMillis(RETRY_DELAY));
         this.connection = connection;
         connection.start();
