@@ -51,6 +51,7 @@ import org.openhab.core.tool.ToolInputType;
 import org.openhab.core.tool.ToolPermissions;
 import org.openhab.core.tool.ToolSchemas;
 import org.openhab.core.tool.ToolSource;
+import org.openhab.core.voice.internal.text.interpreter.ToolConfirmations;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
 import org.openhab.core.voice.text.UnrecoverableInterpretationException;
@@ -80,7 +81,7 @@ public class ToolLoopImplTest {
     private final ToolExecutor executor = mock(ToolExecutor.class);
     private final ToolPermissions permissions = mock(ToolPermissions.class);
     private final MutableClock clock = new MutableClock();
-    private final ToolLoopImpl loop = new ToolLoopImpl(executor, permissions, clock);
+    private final ToolLoopImpl loop = new ToolLoopImpl(executor, permissions, new ToolConfirmations(clock));
     private final ScriptedModel model = new ScriptedModel();
     private final Tool light = tool("light", LIGHT_INPUTS, ToolEffect.CHANGE);
     private final List<Tool> tools = List.of(light, tool("unlock", List.of(), ToolEffect.RISKY));
@@ -293,7 +294,7 @@ public class ToolLoopImplTest {
         model.reply(unlock("c1", Map.of("door", "front")));
         run("unlock the front door");
 
-        clock.advance(ToolLoopImpl.CONFIRMATION_TIMEOUT);
+        clock.advance(ToolConfirmations.TIMEOUT);
         model.reply(new ModelReply("Yes to what?", List.of(), null));
         run("yes");
         verify(executor, never()).call(eq("unlock"), any(), any(), eq(true));

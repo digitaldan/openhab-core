@@ -16,6 +16,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -67,13 +69,18 @@ public class SentenceInterpreterTest {
 
     private static final String STATION_SENTENCE = "play {station} [in the {location}]";
     private static final ToolInput STATION = new ToolInput("station", ToolInputType.STRING, "the station", true);
+    private static final ToolInput DOOR = new ToolInput("door", ToolInputType.STRING, "the door", true);
+    private static final ToolCaller CALLER = ToolCaller.anonymous(ToolSource.MODEL, "kitchen-mic");
+    private static final Instant NOW = Instant.parse("2026-12-21T12:00:00Z");
 
     private @Mock @NonNullByDefault({}) ToolRegistry toolRegistry;
     private @Mock @NonNullByDefault({}) ToolExecutor toolExecutor;
     private @Mock @NonNullByDefault({}) ItemRegistry itemRegistry;
     private @Mock @NonNullByDefault({}) MetadataRegistry metadataRegistry;
+    private @Mock @NonNullByDefault({}) Clock clock;
 
     private final List<Tool> tools = new ArrayList<>();
+    private @NonNullByDefault({}) ToolConfirmations confirmations;
     private @NonNullByDefault({}) SentenceInterpreter interpreter;
 
     @BeforeEach
@@ -84,8 +91,11 @@ public class SentenceInterpreterTest {
         when(metadataRegistry.get(synonyms)).thenReturn(new Metadata(synonyms, "den,lounge", null));
         when(toolRegistry.getTools(any(), any())).thenReturn(tools);
         when(toolExecutor.call(any(), any(), any(), anyBoolean())).thenReturn(new Outcome(Status.DONE, ""));
+        when(clock.instant()).thenReturn(NOW);
 
-        interpreter = new SentenceInterpreter(toolRegistry, toolExecutor, itemRegistry, metadataRegistry);
+        confirmations = new ToolConfirmations(clock);
+        interpreter = new SentenceInterpreter(toolRegistry, toolExecutor, confirmations, itemRegistry,
+                metadataRegistry);
     }
 
     @Test
@@ -230,16 +240,97 @@ public class SentenceInterpreterTest {
     }
 
     @Test
-    public void passesOnARequestThatMustBeConfirmed() {
-        addTool("unlock", List.of(), "unlock the front door");
-        outcome("unlock", Status.NEEDS_CONFIRMATION, "Unlock");
+    public void asksToConfirmAndCallsTheToolOnYes() throws Exception {
+        addUnlock();
         addTool("anything", List.of(new ToolInput("thing", ToolInputType.STRING, "", true)), "unlock {thing}");
+        Conversation conversation = new Conversation("chat");
 
-        InterpretationException e = assertThrows(InterpretationException.class,
-                () -> interpreter.interpret(Locale.ENGLISH, "unlock the front door"));
+        assertEquals("Should I run Unlock (door: front)?", say(conversation, "unlock the front door", CALLER, true));
+        verify(toolExecutor, never()).call(eq("unlock"), any(), any(), eq(true));
 
-        assertFalse(e instanceof UnrecoverableInterpretationException);
+        assertEquals("The door is unlocked.", say(conversation, "Yes!", CALLER, true));
+        ArgumentCaptor<ToolContext> context = ArgumentCaptor.forClass(ToolContext.class);
+        verify(toolExecutor).call(eq("unlock"), eq(Map.of("door", "front")), context.capture(), eq(true));
+        assertEquals(ToolCaller.anonymous(ToolSource.SENTENCE, "kitchen-mic"), context.getValue().caller());
+        assertEquals("unlock the front door", context.getValue().text());
         verify(toolExecutor, never()).call(eq("anything"), any(), any(), anyBoolean());
+        assertEquals(
+                List.of(ConversationRole.USER, ConversationRole.OPENHAB, ConversationRole.USER,
+                        ConversationRole.TOOL_CALL, ConversationRole.TOOL_RETURN, ConversationRole.OPENHAB),
+                conversation.getMessages().stream().map(Conversation.Message::role).toList());
+    }
+
+    @Test
+    public void anotherReplyDropsTheCallAndIsAnsweredAsUsual() throws Exception {
+        addUnlock();
+        addTool("news", List.of(), "play the news");
+        Conversation conversation = new Conversation("chat");
+        say(conversation, "unlock the front door", CALLER, true);
+
+        assertEquals("Ok.", say(conversation, "play the news", CALLER, true));
+        assertThrows(InterpretationException.class, () -> say(conversation, "yes", CALLER, true));
+
+        verify(toolExecutor).call(eq("news"), any(), any(), eq(false));
+        verify(toolExecutor, never()).call(eq("unlock"), any(), any(), eq(true));
+    }
+
+    @Test
+    public void confirmationExpires() throws Exception {
+        addUnlock();
+        Conversation conversation = new Conversation("chat");
+        say(conversation, "unlock the front door", CALLER, true);
+
+        when(clock.instant()).thenReturn(NOW.plus(ToolConfirmations.TIMEOUT));
+
+        assertThrows(InterpretationException.class, () -> say(conversation, "yes", CALLER, true));
+        verify(toolExecutor, never()).call(eq("unlock"), any(), any(), eq(true));
+    }
+
+    @Test
+    public void anotherUserCannotConfirm() throws Exception {
+        addUnlock();
+        Conversation conversation = new Conversation("chat");
+        say(conversation, "unlock the front door", new ToolCaller(ToolSource.MODEL, "dan", Set.of(Role.USER), null),
+                true);
+
+        assertThrows(InterpretationException.class,
+                () -> say(conversation, "yes", new ToolCaller(ToolSource.MODEL, "eve", Set.of(Role.USER), null), true));
+        verify(toolExecutor, never()).call(eq("unlock"), any(), any(), eq(true));
+    }
+
+    @Test
+    public void aModelCannotConfirmTheCallOfASentence() throws Exception {
+        addUnlock();
+        Conversation conversation = new Conversation("chat");
+        say(conversation, "unlock the front door", CALLER, true);
+        conversation.addMessage(ConversationRole.USER, "yes");
+
+        assertNull(confirmations.takeConfirmed(conversation, CALLER, Locale.ENGLISH));
+        assertEquals("The door is unlocked.", interpreter.interpret(Locale.ENGLISH,
+                new InterpreterContext(conversation, tools, null, null, CALLER, true)));
+    }
+
+    @Test
+    public void saysThatTheCallMustBeConfirmedWhenTheUserCannotReply() throws Exception {
+        addUnlock();
+        Conversation conversation = new Conversation("");
+
+        assertEquals("Unlock needs your confirmation, which this request can't give.",
+                say(conversation, "unlock the front door", CALLER, false));
+        assertEquals(List.of(ConversationRole.USER, ConversationRole.OPENHAB),
+                conversation.getMessages().stream().map(Conversation.Message::role).toList());
+
+        assertThrows(InterpretationException.class, () -> say(conversation, "yes", CALLER, false));
+        verify(toolExecutor, never()).call(eq("unlock"), any(), any(), eq(true));
+    }
+
+    @Test
+    public void saysThatTheCallMustBeConfirmedWithoutAConversation() throws Exception {
+        addUnlock();
+
+        assertEquals("Unlock needs your confirmation, which this request can't give.",
+                interpreter.interpret(Locale.ENGLISH, "unlock the front door"));
+        verify(toolExecutor, never()).call(eq("unlock"), any(), any(), eq(true));
     }
 
     @Test
@@ -280,6 +371,19 @@ public class SentenceInterpreterTest {
 
         assertEquals("Kitchen", calledContext("heat").locationItem());
         assertEquals(Map.of(), calledInputs("heat"));
+    }
+
+    private void addUnlock() {
+        addTool("unlock", List.of(DOOR), "unlock the {door} door");
+        outcome("unlock", Status.NEEDS_CONFIRMATION, "Unlock");
+        when(toolExecutor.call(eq("unlock"), any(), any(), eq(true)))
+                .thenReturn(new Outcome(Status.DONE, "The door is unlocked."));
+    }
+
+    private String say(Conversation conversation, String text, ToolCaller caller, boolean canReply) throws Exception {
+        conversation.addMessage(ConversationRole.USER, text);
+        return interpreter.interpret(Locale.ENGLISH,
+                new InterpreterContext(conversation, tools, null, null, caller, canReply));
     }
 
     private static InterpreterContext context(String text, List<Tool> selected) throws Exception {

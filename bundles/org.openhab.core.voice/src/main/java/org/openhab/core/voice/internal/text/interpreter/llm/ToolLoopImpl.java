@@ -12,20 +12,13 @@
  */
 package org.openhab.core.voice.internal.text.interpreter.llm;
 
-import java.time.Clock;
-import java.time.Duration;
-import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.ResourceBundle;
-import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -39,6 +32,7 @@ import org.openhab.core.tool.ToolNames;
 import org.openhab.core.tool.ToolPermissions;
 import org.openhab.core.tool.ToolSchemas;
 import org.openhab.core.tool.ToolSource;
+import org.openhab.core.voice.internal.text.interpreter.ToolConfirmations;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
 import org.openhab.core.voice.text.UnrecoverableInterpretationException;
@@ -66,11 +60,8 @@ import com.google.gson.JsonParseException;
  * The {@link ToolLoopImpl} is the implementation of the {@link ToolLoop}.
  * <p>
  * Tools are called for a {@link ToolSource#MODEL} caller, and tools denied by {@link ToolPermissions} are not offered
- * to the model. When a call must be confirmed, the user is asked and the call is kept for the conversation for five
- * minutes. It is made if the next request in that conversation comes from the same caller, directly follows the
- * question and is one of the words listed under {@code tool_confirm_yes} in {@code LanguageSupport}. Any other request
- * drops it. If the user cannot reply, see {@link InterpreterContext#canReply()}, the answer says that the call must be
- * confirmed and nothing is kept.
+ * to the model. When a call must be confirmed, the user is asked, see {@link ToolConfirmations}. If the user cannot
+ * reply, see {@link InterpreterContext#canReply()}, the answer says that the call must be confirmed.
  *
  * @author Dan Cunningham - Initial contribution
  */
@@ -78,41 +69,20 @@ import com.google.gson.JsonParseException;
 @Component(service = ToolLoop.class)
 public class ToolLoopImpl implements ToolLoop {
 
-    static final Duration CONFIRMATION_TIMEOUT = Duration.ofMinutes(5);
-    private static final int MAX_PENDING_CALLS = 100;
     private static final String HISTORY_CALL_ID_PREFIX = "history-";
     private static final String NOT_CONFIRMED_RESULT = "The call was not made, as the user must confirm it first.";
-
-    private static final String LANGUAGE_SUPPORT = "LanguageSupport";
-    /**
-     * English is provided by the base bundle only. Without this control, a request for English would load the bundle
-     * of the JVM default locale instead.
-     */
-    private static final ResourceBundle.Control LANGUAGE_SUPPORT_CONTROL = ResourceBundle.Control
-            .getNoFallbackControl(ResourceBundle.Control.FORMAT_PROPERTIES);
-    private static final String CONFIRM = "tool_confirm";
-    private static final String CONFIRM_NO_INPUTS = "tool_confirm_no_inputs";
-    private static final String CONFIRM_UNAVAILABLE = "tool_confirm_unavailable";
-    private static final String CONFIRM_YES = "tool_confirm_yes";
-    private static final Pattern NO_WORD = Pattern.compile("[^\\p{L}\\p{N}]+");
 
     private final Logger logger = LoggerFactory.getLogger(ToolLoopImpl.class);
     private final ToolExecutor executor;
     private final ToolPermissions permissions;
-    private final Clock clock;
-
-    // Keyed by the conversation itself, as all unsaved conversations share the blank id.
-    private final Map<Conversation, PendingCall> pendingCalls = new LinkedHashMap<>();
+    private final ToolConfirmations confirmations;
 
     @Activate
-    public ToolLoopImpl(final @Reference ToolExecutor executor, final @Reference ToolPermissions permissions) {
-        this(executor, permissions, Clock.systemUTC());
-    }
-
-    ToolLoopImpl(ToolExecutor executor, ToolPermissions permissions, Clock clock) {
+    public ToolLoopImpl(final @Reference ToolExecutor executor, final @Reference ToolPermissions permissions,
+            final @Reference ToolConfirmations confirmations) {
         this.executor = executor;
         this.permissions = permissions;
-        this.clock = clock;
+        this.confirmations = confirmations;
     }
 
     @Override
@@ -125,7 +95,6 @@ public class ToolLoopImpl implements ToolLoop {
                 requestCaller.client());
         String conversationId = conversation.getId().isBlank() ? null : conversation.getId();
         ToolContext toolContext = new ToolContext(caller, locale, context.locationItem(), conversationId, null);
-        ResourceBundle language = ResourceBundle.getBundle(LANGUAGE_SUPPORT, locale, LANGUAGE_SUPPORT_CONTROL);
 
         Map<String, Tool> toolsByName = new HashMap<>();
         List<ModelTool> tools = new ArrayList<>();
@@ -143,13 +112,12 @@ public class ToolLoopImpl implements ToolLoop {
         // after a tool may have changed something, a failure must not let another interpreter make the change again
         boolean changed = false;
 
-        PendingCall pending = takePendingCall(conversation);
-        if (pending != null) {
-            Tool tool = toolsByName.get(ToolNames.forModel(pending.toolUid()));
-            if (tool != null && tool.getUID().equals(pending.toolUid())
-                    && isConfirmed(pending, conversation, caller, locale, language)) {
-                logger.debug("The call to '{}' was confirmed", pending.toolUid());
-                changed = callConfirmed(pending, tool, conversation, messages, toolContext);
+        ToolConfirmations.Call confirmed = confirmations.takeConfirmed(conversation, caller, locale);
+        if (confirmed != null) {
+            Tool tool = toolsByName.get(ToolNames.forModel(confirmed.toolUid()));
+            if (tool != null && tool.getUID().equals(confirmed.toolUid())) {
+                logger.debug("The call to '{}' was confirmed", confirmed.toolUid());
+                changed = callConfirmed(confirmed, tool, conversation, messages);
             }
         }
 
@@ -206,16 +174,13 @@ public class ToolLoopImpl implements ToolLoop {
                     throw new UnrecoverableInterpretationException(outcome.text());
                 }
                 if (outcome.status() == Outcome.Status.NEEDS_CONFIRMATION && !context.canReply()) {
-                    String answer = language.getString(CONFIRM_UNAVAILABLE).replace("<tool>", outcome.text());
+                    String answer = confirmations.unavailable(outcome.text(), locale);
                     addMessage(conversation, ConversationRole.OPENHAB, answer);
                     return answer;
                 }
                 if (outcome.status() == Outcome.Status.NEEDS_CONFIRMATION) {
-                    String question = question(language, outcome.text(), arguments);
-                    int questionId = addMessage(conversation, ConversationRole.OPENHAB, question);
-                    addPendingCall(conversation, new PendingCall(uid, arguments, caller,
-                            clock.instant().plus(CONFIRMATION_TIMEOUT), questionId, question));
-                    return question;
+                    return confirmations.ask(conversation, new ToolConfirmations.Call(uid, arguments, toolContext),
+                            outcome.text(), locale);
                 }
             }
         }
@@ -276,63 +241,25 @@ public class ToolLoopImpl implements ToolLoop {
      *
      * @return whether the tool may have changed something
      */
-    private boolean callConfirmed(PendingCall pending, Tool tool, Conversation conversation,
-            List<ModelMessage> messages, ToolContext toolContext) throws UnrecoverableInterpretationException {
-        String uid = pending.toolUid();
+    private boolean callConfirmed(ToolConfirmations.Call confirmed, Tool tool, Conversation conversation,
+            List<ModelMessage> messages) throws UnrecoverableInterpretationException {
+        String uid = confirmed.toolUid();
         int callMessageId = addMessage(conversation, ConversationRole.TOOL_CALL,
-                new ToolCall(uid, pending.arguments()).toJson());
-        Outcome outcome = executor.call(uid, new HashMap<>(pending.arguments()), toolContext, true);
+                new ToolCall(uid, confirmed.arguments()).toJson());
+        Outcome outcome = executor.call(uid, new HashMap<>(confirmed.arguments()), confirmed.context(), true);
         addMessage(conversation, ConversationRole.TOOL_RETURN, outcome.text());
 
         // the same id as in the history of later requests
         String id = HISTORY_CALL_ID_PREFIX + callMessageId;
         String name = ToolNames.forModel(uid);
         messages.add(new ModelMessage.ToolCalls(
-                List.of(new ModelToolCall(id, name, new LinkedHashMap<>(pending.arguments()), null))));
+                List.of(new ModelToolCall(id, name, new LinkedHashMap<>(confirmed.arguments()), null))));
         messages.add(new ModelMessage.ToolResult(id, name, outcome.text()));
 
         if (outcome.status() == Outcome.Status.STOPPED) {
             throw new UnrecoverableInterpretationException(outcome.text());
         }
         return hasChanged(tool, outcome);
-    }
-
-    /**
-     * Returns whether the user confirmed the pending call with the last message of the conversation.
-     */
-    private boolean isConfirmed(PendingCall pending, Conversation conversation, ToolCaller caller, Locale locale,
-            ResourceBundle language) {
-        if (!pending.caller().equals(caller) || !clock.instant().isBefore(pending.expires())) {
-            return false;
-        }
-        List<Conversation.Message> stored = conversation.getMessages();
-        if (stored.size() < 2) {
-            return false;
-        }
-        Conversation.Message question = stored.get(stored.size() - 2);
-        Conversation.Message reply = stored.getLast();
-        return question.id() == pending.questionId() && question.role() == ConversationRole.OPENHAB
-                && question.content().equals(pending.question()) && reply.role() == ConversationRole.USER
-                && isYes(reply.content(), locale, language);
-    }
-
-    private static boolean isYes(String text, Locale locale, ResourceBundle language) {
-        String reply = words(text, locale);
-        return !reply.isEmpty() && Arrays.stream(language.getString(CONFIRM_YES).split(","))
-                .map(yes -> words(yes, locale)).anyMatch(reply::equals);
-    }
-
-    private static String words(String text, Locale locale) {
-        return NO_WORD.matcher(text.toLowerCase(locale)).replaceAll(" ").trim();
-    }
-
-    private static String question(ResourceBundle language, String label, Map<String, Object> arguments) {
-        if (arguments.isEmpty()) {
-            return language.getString(CONFIRM_NO_INPUTS).replace("<tool>", label);
-        }
-        String inputs = arguments.entrySet().stream().map(entry -> entry.getKey() + ": " + entry.getValue())
-                .collect(Collectors.joining(", "));
-        return language.getString(CONFIRM).replace("<tool>", label).replace("<inputs>", inputs);
     }
 
     private static boolean hasChanged(Tool tool, Outcome outcome) {
@@ -350,24 +277,6 @@ public class ToolLoopImpl implements ToolLoop {
         }
     }
 
-    private @Nullable PendingCall takePendingCall(Conversation conversation) {
-        synchronized (pendingCalls) {
-            return pendingCalls.remove(conversation);
-        }
-    }
-
-    private void addPendingCall(Conversation conversation, PendingCall pending) {
-        synchronized (pendingCalls) {
-            Instant now = clock.instant();
-            pendingCalls.values().removeIf(call -> !now.isBefore(call.expires()));
-            pendingCalls.remove(conversation);
-            if (pendingCalls.size() >= MAX_PENDING_CALLS) {
-                pendingCalls.remove(pendingCalls.keySet().iterator().next());
-            }
-            pendingCalls.put(conversation, pending);
-        }
-    }
-
     private static Map<String, Object> withoutNulls(Map<?, ?> map) {
         Map<String, Object> result = new LinkedHashMap<>();
         map.forEach((key, value) -> {
@@ -376,19 +285,5 @@ public class ToolLoopImpl implements ToolLoop {
             }
         });
         return result;
-    }
-
-    /**
-     * A call that waits for the user to confirm it.
-     *
-     * @param toolUid the UID of the tool
-     * @param arguments the arguments of the call
-     * @param caller the caller of the call
-     * @param expires the time after which the call can no longer be confirmed
-     * @param questionId the id of the message that asked the user to confirm the call
-     * @param question the text of that message
-     */
-    private record PendingCall(String toolUid, Map<String, Object> arguments, ToolCaller caller, Instant expires,
-            int questionId, String question) {
     }
 }

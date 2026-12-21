@@ -65,6 +65,9 @@ import org.slf4j.LoggerFactory;
  * same name, other than {@code {location}}, are skipped. Sentences with the most required words are tried first. When a
  * tool declines, the next matching sentence of another tool is tried. When no sentence matches, the request is passed
  * on to the next interpreter.
+ * <p>
+ * When a call must be confirmed, the user is asked, see {@link ToolConfirmations}. If the user cannot reply, see
+ * {@link InterpreterContext#canReply()}, the answer says that the call must be confirmed.
  *
  * @author Dan Cunningham - Initial contribution
  */
@@ -94,14 +97,17 @@ public class SentenceInterpreter implements HumanLanguageInterpreter {
 
     private final ToolRegistry toolRegistry;
     private final ToolExecutor toolExecutor;
+    private final ToolConfirmations confirmations;
     private final ItemRegistry itemRegistry;
     private final MetadataRegistry metadataRegistry;
 
     @Activate
     public SentenceInterpreter(final @Reference ToolRegistry toolRegistry, final @Reference ToolExecutor toolExecutor,
-            final @Reference ItemRegistry itemRegistry, final @Reference MetadataRegistry metadataRegistry) {
+            final @Reference ToolConfirmations confirmations, final @Reference ItemRegistry itemRegistry,
+            final @Reference MetadataRegistry metadataRegistry) {
         this.toolRegistry = toolRegistry;
         this.toolExecutor = toolExecutor;
+        this.confirmations = confirmations;
         this.itemRegistry = itemRegistry;
         this.metadataRegistry = metadataRegistry;
     }
@@ -118,7 +124,7 @@ public class SentenceInterpreter implements HumanLanguageInterpreter {
 
     @Override
     public String interpret(Locale locale, String text) throws InterpretationException {
-        return answer(locale, text, null, ToolCaller.anonymous(ToolSource.SENTENCE, null), null, null);
+        return answer(locale, text, null, ToolCaller.anonymous(ToolSource.SENTENCE, null), null, false, null);
     }
 
     @Override
@@ -131,20 +137,37 @@ public class SentenceInterpreter implements HumanLanguageInterpreter {
         ToolCaller dialogCaller = interpreterContext.caller();
         ToolCaller caller = new ToolCaller(ToolSource.SENTENCE, dialogCaller.user(), dialogCaller.roles(),
                 dialogCaller.client());
-        String reply = answer(locale, message.content(), interpreterContext.locationItem(), caller, conversation,
-                interpreterContext.tools());
-        addMessage(conversation, ConversationRole.OPENHAB, reply);
-        return reply;
+        return answer(locale, message.content(), interpreterContext.locationItem(), caller, conversation,
+                interpreterContext.canReply(), interpreterContext.tools());
     }
 
     /**
-     * Answers the request with the first matching sentence.
+     * Makes the call the user confirmed, or else answers the request with the first matching sentence. The answer is
+     * added to the conversation.
      *
+     * @param canReply whether the user can reply in the conversation
      * @param selected the tools that may be used, or {@code null} for all tools the caller may use
      */
     private String answer(Locale locale, String text, @Nullable String speakerLocation, ToolCaller caller,
-            @Nullable Conversation conversation, @Nullable Collection<Tool> selected) throws InterpretationException {
+            @Nullable Conversation conversation, boolean canReply, @Nullable Collection<Tool> selected)
+            throws InterpretationException {
         ResourceBundle language = ResourceBundle.getBundle(LANGUAGE_SUPPORT, locale, LANGUAGE_SUPPORT_CONTROL);
+        if (conversation != null) {
+            ToolConfirmations.Call confirmed = confirmations.takeConfirmed(conversation, caller, locale);
+            if (confirmed != null && (selected == null
+                    || selected.stream().anyMatch(tool -> tool.getUID().equals(confirmed.toolUid())))) {
+                logger.debug("The call to '{}' was confirmed", confirmed.toolUid());
+                Outcome outcome = toolExecutor.call(confirmed.toolUid(), new HashMap<>(confirmed.arguments()),
+                        confirmed.context(), true);
+                addToolCall(conversation, confirmed.toolUid(), confirmed.arguments(), outcome.text());
+                if (outcome.status() == Outcome.Status.FAILED || outcome.status() == Outcome.Status.STOPPED
+                        || outcome.status() == Outcome.Status.TIMED_OUT) {
+                    throw new UnrecoverableInterpretationException(outcome.text());
+                }
+                return reply(conversation, outcome.text().isBlank() ? language.getString("ok") : outcome.text());
+            }
+        }
+
         List<Candidate> candidates = getCandidates(caller, locale, selected);
         String conversationId = conversation != null && !conversation.getId().isBlank() ? conversation.getId() : null;
         Map<String, List<String>> locationNames = candidates.stream().anyMatch(
@@ -172,17 +195,19 @@ public class SentenceInterpreter implements HumanLanguageInterpreter {
             Outcome outcome = toolExecutor.call(tool.getUID(), new HashMap<>(inputs), context, false);
             switch (outcome.status()) {
                 case DONE -> {
-                    addToolCall(conversation, tool, inputs, outcome.text());
-                    return outcome.text().isBlank() ? language.getString("ok") : outcome.text();
+                    addToolCall(conversation, tool.getUID(), inputs, outcome.text());
+                    return reply(conversation, outcome.text().isBlank() ? language.getString("ok") : outcome.text());
                 }
                 case FAILED, STOPPED, TIMED_OUT -> {
-                    addToolCall(conversation, tool, inputs, outcome.text());
+                    addToolCall(conversation, tool.getUID(), inputs, outcome.text());
                     throw new UnrecoverableInterpretationException(outcome.text());
                 }
                 case NEEDS_CONFIRMATION -> {
-                    // Sentences can't ask for confirmation yet, so the next interpreter gets the request
-                    logger.debug("Tool '{}' must be confirmed, passing the request on", tool.getUID());
-                    throw new InterpretationException(language.getString("sorry"));
+                    if (conversation == null || !canReply) {
+                        return reply(conversation, confirmations.unavailable(outcome.text(), locale));
+                    }
+                    return confirmations.ask(conversation, new ToolConfirmations.Call(tool.getUID(), inputs, context),
+                            outcome.text(), locale);
                 }
                 case DECLINED, INVALID_INPUT, NOT_FOUND -> {
                     logger.debug("Tool '{}' did not handle the request: {}", tool.getUID(), outcome.text());
@@ -252,12 +277,20 @@ public class SentenceInterpreter implements HumanLanguageInterpreter {
         return locationNames;
     }
 
-    private static void addToolCall(@Nullable Conversation conversation, Tool tool, Map<String, Object> inputs,
+    private static void addToolCall(@Nullable Conversation conversation, String toolUid, Map<String, Object> inputs,
             String result) throws UnrecoverableInterpretationException {
         if (conversation != null) {
-            addMessage(conversation, ConversationRole.TOOL_CALL, new ToolCall(tool.getUID(), inputs).toJson());
+            addMessage(conversation, ConversationRole.TOOL_CALL, new ToolCall(toolUid, inputs).toJson());
             addMessage(conversation, ConversationRole.TOOL_RETURN, result);
         }
+    }
+
+    private static String reply(@Nullable Conversation conversation, String text)
+            throws UnrecoverableInterpretationException {
+        if (conversation != null) {
+            addMessage(conversation, ConversationRole.OPENHAB, text);
+        }
+        return text;
     }
 
     private static void addMessage(Conversation conversation, ConversationRole role, String content)
