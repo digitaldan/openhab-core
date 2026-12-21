@@ -124,6 +124,8 @@ public class ScriptActionHandler extends AbstractScriptModuleHandler<Action> imp
                 }
             }
         } else {
+            logger.warn("No script engine available for script module '{}' of rule with UID '{}'", module.getId(),
+                    ruleUID);
             throw new ActionFailedException("No script engine for script module '" + module.getId() + "'");
         }
 
