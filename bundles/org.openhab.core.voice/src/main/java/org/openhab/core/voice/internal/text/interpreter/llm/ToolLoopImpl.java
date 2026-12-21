@@ -69,7 +69,6 @@ import com.google.gson.JsonParseException;
 @Component(service = ToolLoop.class)
 public class ToolLoopImpl implements ToolLoop {
 
-    private static final String HISTORY_CALL_ID_PREFIX = "history-";
     private static final String NOT_CONFIRMED_RESULT = "The call was not made, as the user must confirm it first.";
 
     private final Logger logger = LoggerFactory.getLogger(ToolLoopImpl.class);
@@ -162,7 +161,8 @@ public class ToolLoopImpl implements ToolLoop {
 
                 String uid = tool.getUID();
                 Map<String, Object> arguments = withoutNulls(call.arguments());
-                addMessage(conversation, ConversationRole.TOOL_CALL, new ToolCall(uid, arguments).toJson());
+                addMessage(conversation, ConversationRole.TOOL_CALL,
+                        new ToolCall(uid, arguments, call.id(), call.providerData()).toJson());
                 Outcome outcome = executor.call(uid, call.arguments(), toolContext, false);
                 String result = outcome.status() == Outcome.Status.NEEDS_CONFIRMATION ? NOT_CONFIRMED_RESULT
                         : outcome.text();
@@ -190,7 +190,8 @@ public class ToolLoopImpl implements ToolLoop {
 
     /**
      * Converts the conversation into model messages. Each tool call is paired with the result that follows it and
-     * given an id based on its message id, so the id is the same in every request.
+     * keeps the id and provider data the model gave it. A call that did not come from a model gets an id based on its
+     * message id, so the id is the same in every request.
      * <p>
      * Thinking is not sent, as {@link ModelMessage} has no type for it and model APIs do not accept earlier reasoning
      * as plain text. Messages before the first user message, e.g. left over when the history limit cut off the start,
@@ -229,11 +230,17 @@ public class ToolLoopImpl implements ToolLoop {
             logger.debug("Skipping invalid tool call in conversation '{}': {}", conversation.getId(), e.getMessage());
             return;
         }
-        String id = HISTORY_CALL_ID_PREFIX + callMessage.id();
+        String id = Objects.requireNonNullElse(call.callId(), historyCallId(callMessage.id()));
         String name = ToolNames.forModel(call.tool());
         Map<String, @Nullable Object> arguments = new LinkedHashMap<>(call.params());
-        messages.add(new ModelMessage.ToolCalls(List.of(new ModelToolCall(id, name, arguments, null))));
+        messages.add(new ModelMessage.ToolCalls(List.of(new ModelToolCall(id, name, arguments, call.providerData()))));
         messages.add(new ModelMessage.ToolResult(id, name, resultMessage.content()));
+    }
+
+    // Nine letters and digits, the strictest id format a model API is known to require (Mistral).
+    private static String historyCallId(int messageId) {
+        String digits = Integer.toString(messageId, Character.MAX_RADIX);
+        return "h" + "0".repeat(Math.max(0, 8 - digits.length())) + digits;
     }
 
     /**
@@ -250,7 +257,7 @@ public class ToolLoopImpl implements ToolLoop {
         addMessage(conversation, ConversationRole.TOOL_RETURN, outcome.text());
 
         // the same id as in the history of later requests
-        String id = HISTORY_CALL_ID_PREFIX + callMessageId;
+        String id = historyCallId(callMessageId);
         String name = ToolNames.forModel(uid);
         messages.add(new ModelMessage.ToolCalls(
                 List.of(new ModelToolCall(id, name, new LinkedHashMap<>(confirmed.arguments()), null))));

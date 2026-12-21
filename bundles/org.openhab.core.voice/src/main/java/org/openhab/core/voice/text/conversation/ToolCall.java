@@ -29,11 +29,25 @@ import com.google.gson.JsonSyntaxException;
  *
  * @param tool the UID of the {@link org.openhab.core.tool.Tool}
  * @param params the input values, keyed by input name
+ * @param callId the id the model gave the call, or {@code null} if the call did not come from a model
+ * @param providerData the data the model add-on sends back with the call, e.g. a Gemini thought signature, or
+ *            {@code null} if there is none
  */
 @NonNullByDefault
-public record ToolCall(String tool, Map<String, Object> params) {
+public record ToolCall(String tool, Map<String, Object> params, @Nullable String callId,
+        @Nullable String providerData) {
 
     private static final Gson GSON = new Gson();
+
+    /**
+     * Creates a tool call that did not come from a model.
+     *
+     * @param tool the UID of the tool
+     * @param params the input values, keyed by input name
+     */
+    public ToolCall(String tool, Map<String, Object> params) {
+        this(tool, params, null, null);
+    }
 
     /**
      * Serializes this tool call to JSON.

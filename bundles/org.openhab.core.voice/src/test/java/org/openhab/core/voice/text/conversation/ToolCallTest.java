@@ -57,6 +57,18 @@ public class ToolCallTest {
     }
 
     @Test
+    public void testRoundTripWithModelData() {
+        ToolCall call = new ToolCall("sample-tool", Map.of("p1", "v1"), "call_1", "signature");
+
+        assertEquals(call, ToolCall.fromJson(call.toJson()));
+    }
+
+    @Test
+    public void testWritesNoModelDataWhenThereIsNone() {
+        assertEquals("{\"tool\":\"sample-tool\",\"params\":{}}", new ToolCall("sample-tool", Map.of()).toJson());
+    }
+
+    @Test
     public void testFromJsonWithNullString() {
         assertThrows(JsonSyntaxException.class, () -> ToolCall.fromJson("null"));
     }

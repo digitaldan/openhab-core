@@ -125,7 +125,7 @@ public class ToolLoopImplTest {
                 new ToolContext(CALLER, Locale.ENGLISH, "Kitchen", "conv", null), false);
         assertThat(roles(), is(List.of(ConversationRole.USER, ConversationRole.TOOL_CALL, ConversationRole.TOOL_RETURN,
                 ConversationRole.OPENHAB)));
-        assertThat(contents().get(1), is(new ToolCall("light", Map.of("level", 50)).toJson()));
+        assertThat(contents().get(1), is(new ToolCall("light", Map.of("level", 50), "c1", "signature").toJson()));
         assertThat(contents().get(2), is("ok"));
         assertThat(model.requests.get(1).messages(), is(List.of(new ModelMessage.User("turn on the light"),
                 new ModelMessage.ToolCalls(List.of(call)), new ModelMessage.ToolResult("c1", "light", "ok"))));
@@ -190,11 +190,11 @@ public class ToolLoopImplTest {
                 ConversationRole.TOOL_RETURN, ConversationRole.OPENHAB)));
         assertThat(contents().get(5), is(new ToolCall("unlock", Map.of("door", "front")).toJson()));
         assertThat(contents().get(6), is("unlocked"));
-        ModelToolCall confirmed = new ModelToolCall("history-5", "unlock", Map.of("door", "front"), null);
+        ModelToolCall confirmed = new ModelToolCall("h00000005", "unlock", Map.of("door", "front"), null);
         List<ModelMessage> sent = model.requests.get(1).messages();
         assertThat(sent.subList(sent.size() - 3, sent.size()),
                 is(List.of(new ModelMessage.User("Yes!"), new ModelMessage.ToolCalls(List.of(confirmed)),
-                        new ModelMessage.ToolResult("history-5", "unlock", "unlocked"))));
+                        new ModelMessage.ToolResult("h00000005", "unlock", "unlocked"))));
     }
 
     @Test
@@ -447,12 +447,27 @@ public class ToolLoopImplTest {
         run("is it on?");
         run("are you sure?");
 
-        ModelToolCall call = new ModelToolCall("history-2", "light", Map.of("level", "50"), null);
+        ModelToolCall call = new ModelToolCall("h00000002", "light", Map.of("level", "50"), null);
         List<ModelMessage> history = List.of(new ModelMessage.User("turn on the light"),
-                new ModelMessage.ToolCalls(List.of(call)), new ModelMessage.ToolResult("history-2", "light", "ok"),
+                new ModelMessage.ToolCalls(List.of(call)), new ModelMessage.ToolResult("h00000002", "light", "ok"),
                 new ModelMessage.Assistant("Done"), new ModelMessage.User("is it on?"));
         assertThat(model.requests.get(0).messages(), is(history));
         assertThat(model.requests.get(1).messages().subList(0, history.size()), is(history));
+    }
+
+    @Test
+    public void historyKeepsTheIdAndDataOfTheModel() throws Exception {
+        ModelToolCall call = new ModelToolCall("call_abc", "light", Map.of("level", "50"), "signature");
+        model.reply(new ModelReply(null, List.of(call), null)).reply(new ModelReply("Done", List.of(), null))
+                .reply(new ModelReply("It is on.", List.of(), null));
+
+        run("turn on the light");
+        run("is it on?");
+
+        assertThat(model.requests.get(2).messages(),
+                is(List.of(new ModelMessage.User("turn on the light"), new ModelMessage.ToolCalls(List.of(call)),
+                        new ModelMessage.ToolResult("call_abc", "light", "ok"), new ModelMessage.Assistant("Done"),
+                        new ModelMessage.User("is it on?"))));
     }
 
     @Test

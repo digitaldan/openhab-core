@@ -27,8 +27,8 @@ import org.eclipse.jdt.annotation.Nullable;
  *            one
  * @param name the {@link ModelTool#name()} of the tool
  * @param arguments the input values, keyed by input name
- * @param providerData data the model add-on must send back with this call in the next request, e.g. a Gemini thought
- *            signature, or {@code null} if none
+ * @param providerData data the model add-on must send back with this call in later requests, e.g. a Gemini thought
+ *            signature, or {@code null} if none; it is stored with the call in the conversation
  */
 @NonNullByDefault
 public record ModelToolCall(String id, String name, Map<String, @Nullable Object> arguments,
