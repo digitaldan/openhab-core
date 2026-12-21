@@ -481,6 +481,7 @@
 		<feature>openhab-core-automation-module-media</feature>
 		<feature>openhab-core-io-console-karaf</feature>
 		<feature>openhab-core-io-http-auth</feature>
+		<feature>openhab-core-io-mcp-client</feature>
 		<feature>openhab-core-io-rest-audio</feature>
 		<feature>openhab-core-io-rest-auth</feature>
 		<feature>openhab-core-io-rest-mdns</feature>
