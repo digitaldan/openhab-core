@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.ResourceBundle;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -70,6 +71,11 @@ import com.google.gson.JsonParseException;
 public class ToolLoopImpl implements ToolLoop {
 
     private static final String NOT_CONFIRMED_RESULT = "The call was not made, as the user must confirm it first.";
+    private static final String LANGUAGE_SUPPORT = "LanguageSupport";
+    private static final ResourceBundle.Control LANGUAGE_SUPPORT_CONTROL = ResourceBundle.Control
+            .getNoFallbackControl(ResourceBundle.Control.FORMAT_PROPERTIES);
+    private static final String MODEL_FAILED = "model_failed";
+    private static final String MODEL_NO_ANSWER = "model_no_answer";
 
     private final Logger logger = LoggerFactory.getLogger(ToolLoopImpl.class);
     private final ToolExecutor executor;
@@ -125,7 +131,7 @@ public class ToolLoopImpl implements ToolLoop {
             try {
                 reply = model.send(new ModelRequest(systemPrompt, messages, tools, locale));
             } catch (ChatModelException e) {
-                String message = Objects.requireNonNullElse(e.getMessage(), "The model failed.");
+                String message = Objects.requireNonNullElse(e.getMessage(), text(locale, MODEL_FAILED));
                 throw changed ? new UnrecoverableInterpretationException(message, e)
                         : new InterpretationException(message, e);
             }
@@ -184,7 +190,7 @@ public class ToolLoopImpl implements ToolLoop {
                 }
             }
         }
-        String message = "The model did not answer after " + maxRounds + " requests.";
+        String message = text(locale, MODEL_NO_ANSWER).replace("<requests>", String.valueOf(maxRounds));
         throw changed ? new UnrecoverableInterpretationException(message) : new InterpretationException(message);
     }
 
@@ -267,6 +273,10 @@ public class ToolLoopImpl implements ToolLoop {
             throw new UnrecoverableInterpretationException(outcome.text());
         }
         return hasChanged(tool, outcome);
+    }
+
+    private static String text(Locale locale, String key) {
+        return ResourceBundle.getBundle(LANGUAGE_SUPPORT, locale, LANGUAGE_SUPPORT_CONTROL).getString(key);
     }
 
     private static boolean hasChanged(Tool tool, Outcome outcome) {
