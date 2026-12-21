@@ -33,16 +33,19 @@ import org.openhab.core.voice.text.conversation.Conversation;
  * @param locationItem the name of the location Item the request refers to, or {@code null} if unknown
  * @param systemPrompt the system prompt for a model, or {@code null} if none
  * @param caller the caller of the request
+ * @param canReply whether the user can reply to the answer in the same conversation, e.g. to confirm a tool call;
+ *            {@code false} if the conversation is discarded after the request
  */
 @NonNullByDefault
 public record InterpreterContext(Conversation conversation, Collection<Tool> tools, @Nullable String locationItem,
-        @Nullable String systemPrompt, ToolCaller caller) {
+        @Nullable String systemPrompt, ToolCaller caller, boolean canReply) {
 
     /**
-     * Creates a context for a caller without an authenticated user, see {@link ToolCaller#anonymous}.
+     * Creates a context for a caller without an authenticated user, see {@link ToolCaller#anonymous}, who can reply
+     * in the same conversation.
      */
     public InterpreterContext(Conversation conversation, Collection<Tool> tools, @Nullable String locationItem,
             @Nullable String systemPrompt) {
-        this(conversation, tools, locationItem, systemPrompt, ToolCaller.anonymous(ToolSource.MODEL, null));
+        this(conversation, tools, locationItem, systemPrompt, ToolCaller.anonymous(ToolSource.MODEL, null), true);
     }
 }

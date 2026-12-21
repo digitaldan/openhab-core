@@ -40,6 +40,8 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.openhab.core.audio.AudioSink;
@@ -71,6 +73,7 @@ import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
 import org.openhab.core.voice.text.UnrecoverableInterpretationException;
+import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.tts.TTSService;
 import org.openhab.core.voice.tts.Voice;
 
@@ -236,6 +239,30 @@ public class DialogProcessorTest {
         assertEquals(List.of(List.of("light"), List.of("light", "radio"), List.of("radio")), offered);
         assertEquals(DialogProcessor.DialogState.WAITING_FOR_TRIGGER, processor.getState());
         verify(eventListener, never()).onDialogStopped(context);
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "true,'',true", "false,'',false", "false,chat,true" })
+    public void userCanReplyInAPersistentDialogOrASavedConversation(boolean persistent, String conversationId,
+            boolean canReply) throws STTException, InterpretationException {
+        HumanLanguageInterpreter hli = mock(HumanLanguageInterpreter.class);
+        when(hli.interpret(any(Locale.class), any(InterpreterContext.class))).thenReturn("answer");
+        DialogContext context = createTestContext(List.of(hli));
+        context = new DialogContext.Builder("keyword", Locale.ENGLISH).withDT(context.dt()).withSource(context.source())
+                .withSink(context.sink()).withSTT(context.stt()).withTTS(context.tts()).withVoice(context.voice())
+                .withHLIs(context.hlis()).withConversation(new Conversation(conversationId)).build();
+        DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
+                speechSynthesizer, i18nProvider, eventListener);
+        if (persistent) {
+            processor.start();
+        }
+
+        ArgumentCaptor<STTListener> sttListenerCaptor = ArgumentCaptor.forClass(STTListener.class);
+        processor.startSimpleDialog();
+        verify(audioDriver).startRecognition(sttListenerCaptor.capture());
+        sttListenerCaptor.getValue().sttEventReceived(new SpeechRecognitionEvent("unlock the door", 1.0f));
+
+        verify(hli).interpret(any(Locale.class), argThat((InterpreterContext ctx) -> ctx.canReply() == canReply));
     }
 
     @Test

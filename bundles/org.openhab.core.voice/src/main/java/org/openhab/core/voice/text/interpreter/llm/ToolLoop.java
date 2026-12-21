@@ -29,7 +29,8 @@ import org.openhab.core.voice.text.UnrecoverableInterpretationException;
  * <p>
  * If a call must be confirmed by the user, the loop asks the user and ends. If the next message of the same caller in
  * the conversation answers that question with a localized "yes", the loop makes the call and the model words the
- * answer. Any other message cancels the call.
+ * answer. Any other message cancels the call. If the user cannot reply in the same conversation, see
+ * {@link InterpreterContext#canReply()}, the call is not made and the answer says that it must be confirmed.
  *
  * @author Dan Cunningham - Initial contribution
  * @since 5.3.0

@@ -287,6 +287,29 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
     }
 
     @Test
+    public void interpretLetsTheUserReplyOnlyInASavedConversation() throws InterpretationException {
+        List<Boolean> canReply = new ArrayList<>();
+        hliStub = new HumanLanguageInterpreterStub() {
+            @Override
+            public String interpret(Locale locale, InterpreterContext interpreterContext)
+                    throws InterpretationException {
+                canReply.add(interpreterContext.canReply());
+                return super.interpret(locale, interpreterContext);
+            }
+        };
+        registerService(hliStub, HumanLanguageInterpreter.class.getName());
+
+        voiceManager.interpret("unlock the door", new InterpretationArguments(hliStub.getId(), "", "", "", null));
+        voiceManager.interpret("unlock the door",
+                new InterpretationArguments(hliStub.getId(), "can-reply", "", "", null));
+
+        assertThat(canReply, is(List.of(false, true)));
+        var conversationManager = getService(org.openhab.core.voice.text.conversation.ConversationManager.class);
+        assertNotNull(conversationManager);
+        conversationManager.removeConversation("can-reply");
+    }
+
+    @Test
     public void testMultiTurnConversation() throws InterpretationException {
         hliStub = new HumanLanguageInterpreterStub();
         registerService(hliStub);

@@ -274,11 +274,13 @@ public class DialogProcessor {
 
                         String answer;
                         boolean interpreted = true;
+                        // a one-shot dialog gets a new conversation for each command, unless it uses a saved one
+                        boolean canReply = triggerStarted || !dialogContext.conversation().getId().isBlank();
                         try {
                             answer = interpretationService.interpret(question, dialogContext.hlis(),
                                     dialogContext.conversation(), dialogContext.toolIds(), dialogContext.locale(),
                                     dialogContext.locationItem(), dialogContext.systemPrompt(),
-                                    ToolCaller.anonymous(ToolSource.MODEL, dialogContext.source().getId()));
+                                    ToolCaller.anonymous(ToolSource.MODEL, dialogContext.source().getId()), canReply);
                         } catch (InterpretationException e) {
                             answer = e.getMessage() != null ? e.getMessage() : "Unexpected error";
                             interpreted = false;

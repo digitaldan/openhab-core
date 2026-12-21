@@ -69,7 +69,8 @@ import com.google.gson.JsonParseException;
  * to the model. When a call must be confirmed, the user is asked and the call is kept for the conversation for five
  * minutes. It is made if the next request in that conversation comes from the same caller, directly follows the
  * question and is one of the words listed under {@code tool_confirm_yes} in {@code LanguageSupport}. Any other request
- * drops it.
+ * drops it. If the user cannot reply, see {@link InterpreterContext#canReply()}, the answer says that the call must be
+ * confirmed and nothing is kept.
  *
  * @author Dan Cunningham - Initial contribution
  */
@@ -91,6 +92,7 @@ public class ToolLoopImpl implements ToolLoop {
             .getNoFallbackControl(ResourceBundle.Control.FORMAT_PROPERTIES);
     private static final String CONFIRM = "tool_confirm";
     private static final String CONFIRM_NO_INPUTS = "tool_confirm_no_inputs";
+    private static final String CONFIRM_UNAVAILABLE = "tool_confirm_unavailable";
     private static final String CONFIRM_YES = "tool_confirm_yes";
     private static final Pattern NO_WORD = Pattern.compile("[^\\p{L}\\p{N}]+");
 
@@ -202,6 +204,11 @@ public class ToolLoopImpl implements ToolLoop {
 
                 if (outcome.status() == Outcome.Status.STOPPED) {
                     throw new UnrecoverableInterpretationException(outcome.text());
+                }
+                if (outcome.status() == Outcome.Status.NEEDS_CONFIRMATION && !context.canReply()) {
+                    String answer = language.getString(CONFIRM_UNAVAILABLE).replace("<tool>", outcome.text());
+                    addMessage(conversation, ConversationRole.OPENHAB, answer);
+                    return answer;
                 }
                 if (outcome.status() == Outcome.Status.NEEDS_CONFIRMATION) {
                     String question = question(language, outcome.text(), arguments);

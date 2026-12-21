@@ -300,6 +300,21 @@ public class ToolLoopImplTest {
     }
 
     @Test
+    public void callIsNotKeptWhenTheUserCannotReply() throws Exception {
+        conversation = new Conversation("");
+        model.reply(unlock("c1", Map.of("door", "front")));
+
+        assertThat(run("unlock the front door", 5, CALLER, false),
+                is("Unlock needs your confirmation, which this request can't give."));
+        assertThat(roles(), is(List.of(ConversationRole.USER, ConversationRole.TOOL_CALL, ConversationRole.TOOL_RETURN,
+                ConversationRole.OPENHAB)));
+
+        model.reply(new ModelReply("Yes to what?", List.of(), null));
+        run("yes", 5, CALLER, false);
+        verify(executor, never()).call(eq("unlock"), any(), any(), eq(true));
+    }
+
+    @Test
     public void confirmationIsNotSharedBetweenUnsavedConversations() throws Exception {
         conversation = new Conversation("");
         model.reply(unlock("c1", Map.of("door", "front")));
@@ -482,13 +497,17 @@ public class ToolLoopImplTest {
     }
 
     private String run(String text, int maxRounds, ToolCaller caller) throws InterpretationException {
+        return run(text, maxRounds, caller, true);
+    }
+
+    private String run(String text, int maxRounds, ToolCaller caller, boolean canReply) throws InterpretationException {
         try {
             conversation.addMessage(ConversationRole.USER, text);
         } catch (ConversationException e) {
             throw new IllegalStateException(e);
         }
-        return loop.run(model, new InterpreterContext(conversation, tools, "Kitchen", "prompt", caller), Locale.ENGLISH,
-                maxRounds);
+        return loop.run(model, new InterpreterContext(conversation, tools, "Kitchen", "prompt", caller, canReply),
+                Locale.ENGLISH, maxRounds);
     }
 
     private List<ConversationRole> roles() {

@@ -122,7 +122,7 @@ public class SentenceInterpreterTest {
         ToolCaller dialogCaller = new ToolCaller(ToolSource.MODEL, "dan", Set.of(Role.ADMIN), "dialog");
 
         String reply = interpreter.interpret(Locale.ENGLISH,
-                new InterpreterContext(conversation, tools, "Office", null, dialogCaller));
+                new InterpreterContext(conversation, tools, "Office", null, dialogCaller, true));
 
         assertEquals("Ok.", reply);
         ToolContext context = calledContext("radio");

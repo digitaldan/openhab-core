@@ -101,13 +101,14 @@ public class InterpretationService {
      * @param locationItem optional location item
      * @param baseSystemPrompt optional base LLM system prompt
      * @param caller the caller, used to check the permissions of tool calls
+     * @param canReply whether the user can reply to the answer in the same conversation, e.g. to confirm a tool call
      * @return the interpretation result
      * @throws InterpretationException if the text exceeds the configured maximum length (it is then neither added to
      *             the conversation nor passed to an interpreter), or if interpretation fails
      */
     public String interpret(String text, List<HumanLanguageInterpreter> interpreters, Conversation conversation,
             List<String> toolUids, @Nullable Locale locale, @Nullable String locationItem,
-            @Nullable String baseSystemPrompt, ToolCaller caller) throws InterpretationException {
+            @Nullable String baseSystemPrompt, ToolCaller caller, boolean canReply) throws InterpretationException {
         checkTextLength(text);
         int userMessageId;
         try {
@@ -123,7 +124,7 @@ public class InterpretationService {
                 toolSelection.select(toolUids, caller), nullSafeLocale);
 
         InterpreterContext context = new InterpreterContext(conversation, enriched.tools(), locationItem,
-                enriched.systemPrompt(), caller);
+                enriched.systemPrompt(), caller, canReply);
         InterpretationException exception = null;
 
         for (var interpreter : interpreters) {

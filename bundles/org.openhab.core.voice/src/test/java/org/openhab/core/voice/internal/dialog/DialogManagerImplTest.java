@@ -844,7 +844,7 @@ public class DialogManagerImplTest {
             throws AudioException, STTException, KSException, InterpretationException, InterruptedException {
         CountDownLatch enterInterpretLatch = new CountDownLatch(1);
         CountDownLatch finishInterpretLatch = new CountDownLatch(1);
-        when(interpretationService.interpret(any(), any(), any(), any(), any(), any(), any(), any()))
+        when(interpretationService.interpret(any(), any(), any(), any(), any(), any(), any(), any(), anyBoolean()))
                 .thenAnswer(inv -> {
                     enterInterpretLatch.countDown();
                     assertTrue(finishInterpretLatch.await(5, TimeUnit.SECONDS));
