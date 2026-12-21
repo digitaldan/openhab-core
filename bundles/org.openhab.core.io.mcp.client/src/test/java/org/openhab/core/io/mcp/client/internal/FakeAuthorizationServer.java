@@ -63,6 +63,8 @@ public class FakeAuthorizationServer extends HttpServlet {
     public volatile boolean pkceSupported = true;
     public volatile @Nullable String metadataIssuer;
     public volatile boolean refreshRefused;
+    // Some servers refuse with 401 and no WWW-Authenticate header.
+    public volatile int refreshRefusalStatus = 400;
     private volatile @Nullable String code;
     private volatile @Nullable String codeChallenge;
     private volatile int tokenCount;
@@ -160,7 +162,8 @@ public class FakeAuthorizationServer extends HttpServlet {
             this.code = null;
         } else if (!"refresh_token".equals(parameters.get("grant_type"))
                 || !("rt-" + tokenCount).equals(parameters.get("refresh_token")) || refreshRefused) {
-            json(response, 400, Map.of("error", "invalid_grant", "error_description", "The refresh token is invalid."));
+            json(response, refreshRefused ? refreshRefusalStatus : 400,
+                    Map.of("error", "invalid_grant", "error_description", "The refresh token is invalid."));
             return;
         }
         tokenCount++;

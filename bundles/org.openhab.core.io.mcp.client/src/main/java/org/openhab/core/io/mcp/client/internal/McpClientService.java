@@ -215,6 +215,8 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
                 update.alwaysConfirm(), secret(update.token(), old == null ? null : old.token()),
                 blankToNull(update.clientId()), secret(update.clientSecret(), old == null ? null : old.clientSecret()));
         if (old != null && (!old.url().equals(config.url()) || !Objects.equals(old.clientId(), config.clientId()))) {
+            // Closed before the tokens are removed, as closing still uses them.
+            stop(id);
             oauth.forget(id);
         }
         servers.put(id, config);
@@ -232,8 +234,8 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
         if (servers.remove(id) == null) {
             return false;
         }
+        stop(id);
         oauth.forget(id);
-        apply(id);
         return true;
     }
 
@@ -295,8 +297,9 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
         if (config == null) {
             return null;
         }
+        stop(id);
         oauth.logout(id);
-        restart(id);
+        apply(id);
         return info(config);
     }
 
@@ -355,11 +358,16 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
 
     // Connects again with the current tokens. Callers hold the lock of this object.
     private void restart(String id) {
+        stop(id);
+        apply(id);
+    }
+
+    // Callers hold the lock of this object.
+    private void stop(String id) {
         McpServerConnection connection = connections.get(id);
         if (connection != null) {
             stop(connection);
         }
-        apply(id);
     }
 
     // Callers hold the lock of this object.

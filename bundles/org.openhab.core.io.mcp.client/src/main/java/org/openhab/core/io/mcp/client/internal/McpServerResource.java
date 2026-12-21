@@ -77,7 +77,8 @@ public class McpServerResource implements RESTResource {
 
     public static final String PATH = "mcp";
 
-    private static final String SERVER_ID = "{id: [A-Za-z0-9_-]+}";
+    // Not limited by a pattern, so that an invalid id gets a message from the service rather than a bare 404.
+    private static final String SERVER_ID = "{id}";
 
     private final McpClientService service;
 
@@ -144,9 +145,13 @@ public class McpServerResource implements RESTResource {
     @Produces(MediaType.APPLICATION_JSON)
     @Operation(operationId = "loginMcpServer", summary = "Start an OAuth login to an MCP server.", responses = {
             @ApiResponse(responseCode = "200", description = "OK", content = @Content(schema = @Schema(implementation = McpLoginDTO.class))),
-            @ApiResponse(responseCode = "400", description = "The login cannot be started") })
+            @ApiResponse(responseCode = "400", description = "The login cannot be started"),
+            @ApiResponse(responseCode = "404", description = "Server not found") })
     public Response login(@PathParam("id") @Parameter(description = "server id") String id,
             @Parameter(description = "login request", required = true) @Nullable McpLoginRequestDTO request) {
+        if (service.getServer(id) == null) {
+            return notFound(id);
+        }
         String callbackUrl = request == null ? null : request.callbackUrl;
         if (callbackUrl == null) {
             return JSONResponse.createErrorResponse(Status.BAD_REQUEST, "The callback URL is missing.");

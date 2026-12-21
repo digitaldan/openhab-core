@@ -63,8 +63,10 @@ class McpOAuth {
      *
      * @param resource the resource indicator the tokens were issued for, or {@code null} if the server has no tokens
      * @param registration the client registered for the server, or {@code null} if none was registered
+     * @param registrationUnconfirmed whether a login with the registered client was started but did not finish
      */
-    record McpOAuthRecord(@Nullable String resource, @Nullable Registration registration) {
+    record McpOAuthRecord(@Nullable String resource, @Nullable Registration registration,
+            boolean registrationUnconfirmed) {
     }
 
     /**
@@ -304,7 +306,7 @@ class McpOAuth {
                 } catch (OAuthResponseException e) {
                     logger.debug("The authorization server refused to refresh the token of MCP server '{}': {}",
                             serverId, describe(e));
-                    logout(serverId);
+                    refused(serverId);
                     throw new McpLoginRequiredException();
                 } catch (OAuthException e) {
                     logger.debug("Cannot use the tokens of MCP server '{}': {}", serverId, e.getMessage());
@@ -330,7 +332,7 @@ class McpOAuth {
                 } catch (OAuthResponseException e) {
                     logger.debug("The authorization server refused to refresh the token of MCP server '{}': {}",
                             serverId, describe(e));
-                    logout(serverId);
+                    refused(serverId);
                     return false;
                 } catch (OAuthException | IOException e) {
                     logger.debug("Cannot refresh the token of MCP server '{}': {}", serverId, e.getMessage());
@@ -352,7 +354,17 @@ class McpOAuth {
         oauthFactory.deleteServiceAndAccessToken(HANDLE_PREFIX + serverId);
         McpOAuthRecord record = records.get(serverId);
         if (record != null && record.resource() != null) {
-            records.put(serverId, new McpOAuthRecord(null, record.registration()));
+            records.put(serverId, new McpOAuthRecord(null, record.registration(), record.registrationUnconfirmed()));
+        }
+    }
+
+    // The authorization server may have forgotten the registered client as well, which the next login would only
+    // show on the server's own page. So the client is registered again at the next login.
+    private void refused(String serverId) {
+        logout(serverId);
+        McpOAuthRecord record = records.get(serverId);
+        if (record != null && record.registration() != null) {
+            records.put(serverId, new McpOAuthRecord(null, record.registration(), true));
         }
     }
 
@@ -401,12 +413,15 @@ class McpOAuth {
         if (authorizationServer.registrationEndpoint() != null) {
             McpOAuthRecord record = records.get(server.id());
             Registration registration = record == null ? null : record.registration();
-            if (registration == null || !registration.issuer().equals(authorizationServer.issuer())
+            // An authorization server that forgot the client shows its error without returning to openHAB. So a
+            // client whose last login did not finish is registered again.
+            if (record == null || registration == null || record.registrationUnconfirmed()
+                    || !registration.issuer().equals(authorizationServer.issuer())
                     || !registration.redirectUri().equals(callbackUrl)) {
                 registration = discovery.register(authorizationServer, callbackUrl);
-                records.put(server.id(), new McpOAuthRecord(record == null ? null : record.resource(), registration));
                 logger.debug("Registered client {} for MCP server '{}'", registration.clientId(), server.id());
             }
+            records.put(server.id(), new McpOAuthRecord(record == null ? null : record.resource(), registration, true));
             return new Client(registration.clientId(), registration.clientSecret(), callbackUrl,
                     registration.basicAuth(), false);
         }
@@ -434,7 +449,7 @@ class McpOAuth {
         oauthFactory.ungetOAuthService(handle);
         McpOAuthRecord record = records.get(login.serverId());
         records.put(login.serverId(),
-                new McpOAuthRecord(login.resource(), record == null ? null : record.registration()));
+                new McpOAuthRecord(login.resource(), record == null ? null : record.registration(), false));
     }
 
     private synchronized @Nullable OAuthClientService service(String serverId) {

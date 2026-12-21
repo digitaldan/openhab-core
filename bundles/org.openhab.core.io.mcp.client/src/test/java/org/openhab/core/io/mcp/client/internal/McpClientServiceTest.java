@@ -411,11 +411,12 @@ public class McpClientServiceTest extends JavaTest {
     }
 
     @Test
-    public void reusesTheRegisteredClient() throws Exception {
+    public void reusesTheRegisteredClientOfAFinishedLogin() throws Exception {
         acceptTokensFrom(1);
         put("search", update(url(), true));
         waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
-        service.startLogin("search", CALLBACK_URL);
+        finishLogin(query(service.startLogin("search", CALLBACK_URL)));
+        service.logout("search");
 
         Map<String, String> query = query(service.startLogin("search", CALLBACK_URL));
 
@@ -423,6 +424,20 @@ public class McpClientServiceTest extends JavaTest {
         assertEquals(1, authorizationServer.registrations.size());
         query(service.startLogin("search", "https://other.example.com/mcp/oauth/callback"));
         assertEquals(2, authorizationServer.registrations.size());
+    }
+
+    @Test
+    public void registersAgainAfterALoginThatDidNotFinish() throws Exception {
+        acceptTokensFrom(1);
+        put("search", update(url(), true));
+        waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
+        assertEquals("registered-1", query(service.startLogin("search", CALLBACK_URL)).get("client_id"));
+
+        Map<String, String> query = query(service.startLogin("search", CALLBACK_URL));
+
+        assertEquals("registered-2", query.get("client_id"));
+        finishLogin(query);
+        waitForAssert(() -> assertEquals(2, uids().size()));
     }
 
     @Test
@@ -501,6 +516,15 @@ public class McpClientServiceTest extends JavaTest {
 
     @Test
     public void needsALoginWhenTheRefreshIsRefused() throws Exception {
+        needsALoginWhenTheRefreshIsRefused(400);
+    }
+
+    @Test
+    public void needsALoginWhenTheRefreshIsRefusedWith401() throws Exception {
+        needsALoginWhenTheRefreshIsRefused(401);
+    }
+
+    private void needsALoginWhenTheRefreshIsRefused(int status) throws Exception {
         acceptTokensFrom(1);
         put("search", update(url(), true));
         waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
@@ -508,12 +532,15 @@ public class McpClientServiceTest extends JavaTest {
         waitForAssert(() -> assertEquals(2, uids().size()));
 
         acceptedAuthorization = authorization -> false;
+        authorizationServer.refreshRefusalStatus = status;
         authorizationServer.refreshRefused = true;
 
         assertThrows(ToolException.class, () -> tool("mcp:search:echo").call(Map.of("text", "hello"), CONTEXT));
         waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
         assertEquals(Set.of(), uids());
         assertFalse(info("search").loggedIn());
+        // The authorization server may have forgotten the client too.
+        assertEquals("registered-2", query(service.startLogin("search", CALLBACK_URL)).get("client_id"));
     }
 
     @Test

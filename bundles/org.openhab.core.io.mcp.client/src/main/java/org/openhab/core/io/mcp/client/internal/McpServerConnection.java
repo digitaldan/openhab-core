@@ -118,6 +118,7 @@ class McpServerConnection {
     private static final Duration MAX_RETRY_DELAY = Duration.ofMinutes(5);
     private static final int MAX_RESPONSE_SIZE = 2 * 1024 * 1024;
     private static final int MAX_LOGGED_NAME_LENGTH = 128;
+    private static final int MAX_REASON_LENGTH = 200;
     private static final McpJsonMapper JSON_MAPPER = new JacksonMcpJsonMapper(JsonMapper.shared());
     private static final JsonSchemaValidator SCHEMA_VALIDATOR = new DefaultJsonSchemaValidator(JsonMapper.shared());
     private static final McpSchema.Implementation CLIENT_INFO = McpSchema.Implementation.builder("openHAB", version())
@@ -659,6 +660,8 @@ class McpServerConnection {
             }
             cause = cause.getCause();
         }
-        return reason;
+        // The SDK puts whole response bodies into its messages; the status needs a short reason.
+        reason = reason.strip().replaceAll("\\s+", " ");
+        return reason.length() > MAX_REASON_LENGTH ? reason.substring(0, MAX_REASON_LENGTH) + "..." : reason;
     }
 }
