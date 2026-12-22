@@ -449,10 +449,46 @@ public class ToolLoopImplTest {
 
         ModelToolCall call = new ModelToolCall("h00000002", "light", Map.of("level", "50"), null);
         List<ModelMessage> history = List.of(new ModelMessage.User("turn on the light"),
-                new ModelMessage.ToolCalls(List.of(call)), new ModelMessage.ToolResult("h00000002", "light", "ok"),
-                new ModelMessage.Assistant("Done"), new ModelMessage.User("is it on?"));
+                new ModelMessage.ToolCalls(List.of(call), "I should use the light tool."),
+                new ModelMessage.ToolResult("h00000002", "light", "ok"), new ModelMessage.Assistant("Done"),
+                new ModelMessage.User("is it on?"));
         assertThat(model.requests.get(0).messages(), is(history));
         assertThat(model.requests.get(1).messages().subList(0, history.size()), is(history));
+    }
+
+    @Test
+    public void thinkingGoesWithTheFirstMessageOfItsReply() throws Exception {
+        ModelToolCall call = new ModelToolCall("c1", "light", Map.of("level", 50), null);
+        model.reply(new ModelReply(null, List.of(call), "use the light tool"))
+                .reply(new ModelReply("Turning it on.", List.of(call), "once more"))
+                .reply(new ModelReply("Done", List.of(), null));
+
+        run("turn on the light");
+
+        assertThat(model.requests.get(1).messages().get(1),
+                is(new ModelMessage.ToolCalls(List.of(call), "use the light tool")));
+        List<ModelMessage> sent = model.requests.get(2).messages();
+        assertThat(sent.subList(3, 5), is(List.of(new ModelMessage.Assistant("Turning it on.", "once more"),
+                new ModelMessage.ToolCalls(List.of(call)))));
+    }
+
+    @Test
+    public void historyGroupsTheCallsOfOneReplyWithTheirThinking() throws Exception {
+        ModelToolCall first = new ModelToolCall("c1", "light", Map.of("level", "10"), null);
+        ModelToolCall second = new ModelToolCall("c2", "light", Map.of("level", "20"), null);
+        ModelToolCall later = new ModelToolCall("c3", "light", Map.of("level", "30"), null);
+        model.reply(new ModelReply(null, List.of(first, second), "both lights"))
+                .reply(new ModelReply(null, List.of(later), null)).reply(new ModelReply("Done", List.of(), "all set"))
+                .reply(new ModelReply("Yes.", List.of(), null));
+
+        run("dim the lights");
+        run("are they dim?");
+
+        assertThat(model.requests.get(3).messages(), is(List.of(new ModelMessage.User("dim the lights"),
+                new ModelMessage.ToolCalls(List.of(first, second), "both lights"),
+                new ModelMessage.ToolResult("c1", "light", "ok"), new ModelMessage.ToolResult("c2", "light", "ok"),
+                new ModelMessage.ToolCalls(List.of(later)), new ModelMessage.ToolResult("c3", "light", "ok"),
+                new ModelMessage.Assistant("Done", "all set"), new ModelMessage.User("are they dim?"))));
     }
 
     @Test

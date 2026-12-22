@@ -137,7 +137,10 @@ public class ToolLoopImpl implements ToolLoop {
             }
 
             String thinking = reply.thinking();
-            if (thinking != null && !thinking.isBlank()) {
+            if (thinking != null && thinking.isBlank()) {
+                thinking = null;
+            }
+            if (thinking != null) {
                 addMessage(conversation, ConversationRole.THINKING, thinking);
             }
             String text = Objects.requireNonNullElse(reply.text(), "");
@@ -152,10 +155,12 @@ public class ToolLoopImpl implements ToolLoop {
             }
             if (!text.isBlank()) {
                 addMessage(conversation, ConversationRole.OPENHAB, text);
-                messages.add(new ModelMessage.Assistant(text));
+                messages.add(new ModelMessage.Assistant(text, thinking));
+                thinking = null;
             }
 
-            messages.add(new ModelMessage.ToolCalls(reply.toolCalls()));
+            messages.add(new ModelMessage.ToolCalls(reply.toolCalls(), thinking));
+            boolean stored = false;
             for (ModelToolCall call : reply.toolCalls()) {
                 Tool tool = toolsByName.get(call.name());
                 if (tool == null) {
@@ -168,7 +173,9 @@ public class ToolLoopImpl implements ToolLoop {
                 String uid = tool.getUID();
                 Map<String, Object> arguments = withoutNulls(call.arguments());
                 addMessage(conversation, ConversationRole.TOOL_CALL,
-                        new ToolCall(uid, arguments, call.id(), call.providerData()).toJson());
+                        new ToolCall(uid, arguments, call.id(), call.providerData(), stored ? Boolean.TRUE : null)
+                                .toJson());
+                stored = true;
                 Outcome outcome = executor.call(uid, call.arguments(), toolContext, false);
                 String result = outcome.status() == Outcome.Status.NEEDS_CONFIRMATION ? NOT_CONFIRMED_RESULT
                         : outcome.text();
@@ -195,18 +202,20 @@ public class ToolLoopImpl implements ToolLoop {
     }
 
     /**
-     * Converts the conversation into model messages. Each tool call is paired with the result that follows it and
-     * keeps the id and provider data the model gave it. A call that did not come from a model gets an id based on its
-     * message id, so the id is the same in every request.
+     * Converts the conversation into model messages. The calls of one reply are sent as one
+     * {@link ModelMessage.ToolCalls}
+     * message followed by their results, and keep the ids and provider data the model gave them. A call that did not
+     * come from a model gets an id based on its message id, so the id is the same in every request. Stored reasoning
+     * goes with the answer or tool calls that follow it.
      * <p>
-     * Thinking is not sent, as {@link ModelMessage} has no type for it and model APIs do not accept earlier reasoning
-     * as plain text. Messages before the first user message, e.g. left over when the history limit cut off the start,
-     * are skipped.
+     * Messages before the first user message, e.g. left over when the history limit cut off the start, are skipped,
+     * and so are calls without a result.
      */
     private List<ModelMessage> history(Conversation conversation) {
         List<Conversation.Message> stored = conversation.getMessages();
         List<ModelMessage> messages = new ArrayList<>();
         boolean started = false;
+        String thinking = null;
         for (int i = 0; i < stored.size(); i++) {
             Conversation.Message message = stored.get(i);
             ConversationRole role = message.role();
@@ -216,31 +225,56 @@ public class ToolLoopImpl implements ToolLoop {
             }
             if (role == ConversationRole.USER) {
                 messages.add(new ModelMessage.User(message.content()));
+                thinking = null;
+            } else if (role == ConversationRole.THINKING) {
+                thinking = message.content();
             } else if (role == ConversationRole.OPENHAB) {
-                messages.add(new ModelMessage.Assistant(message.content()));
-            } else if (role == ConversationRole.TOOL_CALL && i + 1 < stored.size()
-                    && stored.get(i + 1).role() == ConversationRole.TOOL_RETURN) {
-                i++;
-                addToolCall(conversation, message, stored.get(i), messages);
+                messages.add(new ModelMessage.Assistant(message.content(), thinking));
+                thinking = null;
+            } else if (role == ConversationRole.TOOL_CALL) {
+                i = addToolCalls(conversation, stored, i, thinking, messages);
+                thinking = null;
             }
         }
         return messages;
     }
 
-    private void addToolCall(Conversation conversation, Conversation.Message callMessage,
-            Conversation.Message resultMessage, List<ModelMessage> messages) {
-        ToolCall call;
-        try {
-            call = ToolCall.fromJson(callMessage.content());
-        } catch (JsonParseException e) {
-            logger.debug("Skipping invalid tool call in conversation '{}': {}", conversation.getId(), e.getMessage());
-            return;
+    /**
+     * Adds the tool call at {@code index} and the calls of the same reply after it, each with its result.
+     *
+     * @return the index of the last stored message used
+     */
+    private int addToolCalls(Conversation conversation, List<Conversation.Message> stored, int index,
+            @Nullable String thinking, List<ModelMessage> messages) {
+        List<ModelToolCall> calls = new ArrayList<>();
+        List<ModelMessage> results = new ArrayList<>();
+        int i = index;
+        while (i + 1 < stored.size() && stored.get(i).role() == ConversationRole.TOOL_CALL
+                && stored.get(i + 1).role() == ConversationRole.TOOL_RETURN) {
+            Conversation.Message callMessage = stored.get(i);
+            ToolCall call;
+            try {
+                call = ToolCall.fromJson(callMessage.content());
+            } catch (JsonParseException e) {
+                logger.debug("Skipping invalid tool call in conversation '{}': {}", conversation.getId(),
+                        e.getMessage());
+                i += 2;
+                continue;
+            }
+            if (!calls.isEmpty() && !call.isParallel()) {
+                break;
+            }
+            String id = Objects.requireNonNullElse(call.callId(), historyCallId(callMessage.id()));
+            String name = ToolNames.forModel(call.tool());
+            calls.add(new ModelToolCall(id, name, new LinkedHashMap<>(call.params()), call.providerData()));
+            results.add(new ModelMessage.ToolResult(id, name, stored.get(i + 1).content()));
+            i += 2;
         }
-        String id = Objects.requireNonNullElse(call.callId(), historyCallId(callMessage.id()));
-        String name = ToolNames.forModel(call.tool());
-        Map<String, @Nullable Object> arguments = new LinkedHashMap<>(call.params());
-        messages.add(new ModelMessage.ToolCalls(List.of(new ModelToolCall(id, name, arguments, call.providerData()))));
-        messages.add(new ModelMessage.ToolResult(id, name, resultMessage.content()));
+        if (!calls.isEmpty()) {
+            messages.add(new ModelMessage.ToolCalls(calls, thinking));
+            messages.addAll(results);
+        }
+        return Math.max(index, i - 1);
     }
 
     // Nine letters and digits, the strictest id format a model API is known to require (Mistral).

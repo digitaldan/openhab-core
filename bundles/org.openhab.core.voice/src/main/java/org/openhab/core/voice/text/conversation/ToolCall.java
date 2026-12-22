@@ -32,10 +32,12 @@ import com.google.gson.JsonSyntaxException;
  * @param callId the id the model gave the call, or {@code null} if the call did not come from a model
  * @param providerData the data the model add-on sends back with the call, e.g. a Gemini thought signature, or
  *            {@code null} if there is none
+ * @param parallel {@code true} if the model asked for this call in the same reply as the call stored before it,
+ *            {@code null} otherwise
  */
 @NonNullByDefault
-public record ToolCall(String tool, Map<String, Object> params, @Nullable String callId,
-        @Nullable String providerData) {
+public record ToolCall(String tool, Map<String, Object> params, @Nullable String callId, @Nullable String providerData,
+        @Nullable Boolean parallel) {
 
     private static final Gson GSON = new Gson();
 
@@ -46,7 +48,28 @@ public record ToolCall(String tool, Map<String, Object> params, @Nullable String
      * @param params the input values, keyed by input name
      */
     public ToolCall(String tool, Map<String, Object> params) {
-        this(tool, params, null, null);
+        this(tool, params, null, null, null);
+    }
+
+    /**
+     * Creates a tool call that came from a model, as the first or only call of its reply.
+     *
+     * @param tool the UID of the tool
+     * @param params the input values, keyed by input name
+     * @param callId the id the model gave the call
+     * @param providerData the data the model add-on sends back with the call, or {@code null} if there is none
+     */
+    public ToolCall(String tool, Map<String, Object> params, @Nullable String callId, @Nullable String providerData) {
+        this(tool, params, callId, providerData, null);
+    }
+
+    /**
+     * Returns whether the model asked for this call in the same reply as the call stored before it.
+     *
+     * @return {@code true} for the second and later calls of a reply
+     */
+    public boolean isParallel() {
+        return Boolean.TRUE.equals(parallel);
     }
 
     /**

@@ -15,6 +15,7 @@ package org.openhab.core.voice.text.interpreter.llm;
 import java.util.List;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
 
 /**
  * A message in a conversation, as sent to a {@link ChatModel}.
@@ -33,17 +34,34 @@ public sealed interface ModelMessage {
 
     /**
      * An answer from the model.
+     *
+     * @param text the answer
+     * @param thinking the reasoning the model gave with this reply, or {@code null} if none; some APIs, such as
+     *            DeepSeek's thinking mode, need it sent back
      */
-    record Assistant(String text) implements ModelMessage {
+    record Assistant(String text, @Nullable String thinking) implements ModelMessage {
+
+        public Assistant(String text) {
+            this(text, null);
+        }
     }
 
     /**
-     * Tool calls requested by the model.
+     * The tool calls requested in one reply of the model. If the reply also had text, an {@link Assistant} message
+     * with that text comes right before this one and carries the reasoning.
+     *
+     * @param calls the calls
+     * @param thinking the reasoning the model gave with this reply, or {@code null} if none or if it is on the
+     *            {@link Assistant} message before
      */
-    record ToolCalls(List<ModelToolCall> calls) implements ModelMessage {
+    record ToolCalls(List<ModelToolCall> calls, @Nullable String thinking) implements ModelMessage {
 
         public ToolCalls {
             calls = List.copyOf(calls);
+        }
+
+        public ToolCalls(List<ModelToolCall> calls) {
+            this(calls, null);
         }
     }
 
