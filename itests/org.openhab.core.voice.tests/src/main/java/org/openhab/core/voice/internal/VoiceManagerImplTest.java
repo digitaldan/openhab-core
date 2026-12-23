@@ -56,6 +56,7 @@ import org.openhab.core.voice.text.HumanLanguageInterpreterStub;
 import org.openhab.core.voice.text.InterpretationArguments;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
+import org.openhab.core.voice.text.InterpreterReply;
 import org.openhab.core.voice.text.UnrecoverableInterpretationException;
 import org.openhab.core.voice.text.conversation.ConversationRole;
 import org.openhab.core.voice.tts.TTSServiceStub;
@@ -291,7 +292,7 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
         List<Boolean> canReply = new ArrayList<>();
         hliStub = new HumanLanguageInterpreterStub() {
             @Override
-            public String interpret(Locale locale, InterpreterContext interpreterContext)
+            public InterpreterReply interpret(Locale locale, InterpreterContext interpreterContext)
                     throws InterpretationException {
                 canReply.add(interpreterContext.canReply());
                 return super.interpret(locale, interpreterContext);
@@ -878,10 +879,10 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
             }
 
             @Override
-            public String interpret(Locale locale, InterpreterContext interpreterContext)
+            public InterpreterReply interpret(Locale locale, InterpreterContext interpreterContext)
                     throws InterpretationException {
                 capturedPrompt[0] = interpreterContext.systemPrompt();
-                return "Interpreted Context";
+                return InterpreterReply.answer("Interpreted Context");
             }
 
             @Override
@@ -958,12 +959,12 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
             }
 
             @Override
-            public String interpret(Locale locale, InterpreterContext interpreterContext)
+            public InterpreterReply interpret(Locale locale, InterpreterContext interpreterContext)
                     throws InterpretationException {
                 capturedPrompt[0] = interpreterContext.systemPrompt();
                 capturedTools.clear();
                 interpreterContext.tools().forEach(tool -> capturedTools.add(tool.getUID()));
-                return "Interpreted Context";
+                return InterpreterReply.answer("Interpreted Context");
             }
 
             @Override

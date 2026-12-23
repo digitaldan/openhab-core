@@ -54,6 +54,7 @@ import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.internal.text.interpreter.ToolConfirmations;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
+import org.openhab.core.voice.text.InterpreterReply;
 import org.openhab.core.voice.text.UnrecoverableInterpretationException;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationException;
@@ -106,7 +107,9 @@ public class ToolLoopImplTest {
         assertThat(roles(), is(List.of(ConversationRole.USER, ConversationRole.THINKING, ConversationRole.OPENHAB)));
         assertThat(contents(), is(List.of("hi", "The user says hi.", "Hello")));
         ModelRequest request = model.requests.getFirst();
-        assertThat(request.systemPrompt(), is("prompt"));
+        assertThat(request.systemPrompt(),
+                is("prompt\n\nIf you need an answer from the user, call the \"ask_user\" tool instead of writing the "
+                        + "question as your reply."));
         assertThat(request.messages(), is(List.of(new ModelMessage.User("hi"))));
         assertThat(request.locale(), is(Locale.ENGLISH));
         assertThat(request.tools(),
@@ -201,7 +204,7 @@ public class ToolLoopImplTest {
     public void questionWithoutInputsNamesTheTool() throws Exception {
         model.reply(unlock("c1", Map.of()));
 
-        assertThat(run("unlock the door"), is("Should I run Unlock?"));
+        assertThat(reply("unlock the door"), is(InterpreterReply.question("Should I run Unlock?")));
     }
 
     @Test
@@ -533,7 +536,82 @@ public class ToolLoopImplTest {
 
         run("hi");
 
-        assertThat(model.requests.getFirst().tools().stream().map(ModelTool::name).toList(), is(List.of("light")));
+        assertThat(model.requests.getFirst().tools().stream().map(ModelTool::name).toList(),
+                is(List.of("light", "ask_user")));
+    }
+
+    @Test
+    public void modelAsksTheUserAndGetsTheAnswer() throws Exception {
+        model.reply(ask("Which room?")).reply(new ModelReply("Done", List.of(), null));
+
+        assertThat(reply("turn on the light"), is(InterpreterReply.question("Which room?")));
+        assertThat(roles(), is(List.of(ConversationRole.USER, ConversationRole.OPENHAB)));
+
+        assertThat(reply("the kitchen"), is(InterpreterReply.answer("Done")));
+        assertThat(model.requests.get(1).messages(), is(List.of(new ModelMessage.User("turn on the light"),
+                new ModelMessage.Assistant("Which room?"), new ModelMessage.User("the kitchen"))));
+        verifyNoInteractions(executor);
+    }
+
+    @Test
+    public void questionIsAskedAfterTheOtherCallsOfTheReply() throws Exception {
+        ModelToolCall question = new ModelToolCall("c1", "ask_user", Map.of("question", "The hallway too?"), null);
+        ModelToolCall call = new ModelToolCall("c2", "light", Map.of("level", 50), null);
+        model.reply(new ModelReply("One moment.", List.of(question, call), null));
+
+        assertThat(reply("turn on the light"), is(InterpreterReply.question("The hallway too?")));
+
+        verify(executor).call(eq("light"), any(), any(), eq(false));
+        assertThat(roles(), is(List.of(ConversationRole.USER, ConversationRole.OPENHAB, ConversationRole.TOOL_CALL,
+                ConversationRole.TOOL_RETURN, ConversationRole.OPENHAB)));
+        assertThat(contents().getLast(), is("The hallway too?"));
+    }
+
+    @Test
+    public void questionIsAskedInTheLastRound() throws Exception {
+        ModelToolCall question = new ModelToolCall("c1", "ask_user", Map.of("question", "Which room?"), null);
+        model.reply(new ModelReply("Which room?", List.of(question), null));
+
+        assertThat(reply("turn on the light", 1, CALLER, true), is(InterpreterReply.question("Which room?")));
+
+        assertThat(contents(), is(List.of("turn on the light", "Which room?")));
+    }
+
+    @Test
+    public void missingQuestionIsReportedToTheModel() throws Exception {
+        model.reply(ask(" ")).reply(new ModelReply("Done", List.of(), null));
+
+        assertThat(reply("turn on the light"), is(InterpreterReply.answer("Done")));
+
+        assertThat(model.requests.get(1).messages().getLast(),
+                is(new ModelMessage.ToolResult("c1", "ask_user", "Missing required input 'question'.")));
+    }
+
+    @Test
+    public void askingIsNotOfferedWhenTheUserCannotReply() throws Exception {
+        model.reply(new ModelReply("Hello", List.of(), null));
+
+        run("hi", 5, CALLER, false);
+
+        assertThat(model.requests.getFirst().systemPrompt(), is("prompt"));
+        assertThat(model.requests.getFirst().tools().stream().map(ModelTool::name).toList(),
+                is(List.of("light", "unlock")));
+    }
+
+    @Test
+    public void askingIsNotOfferedWithoutOtherTools() throws Exception {
+        when(permissions.check(any(), any())).thenReturn(ToolPermissions.Decision.DENY);
+        model.reply(new ModelReply("Hello", List.of(), null));
+
+        run("hi");
+
+        assertThat(model.requests.getFirst().systemPrompt(), is("prompt"));
+        assertThat(model.requests.getFirst().tools(), is(List.of()));
+    }
+
+    private static ModelReply ask(String question) {
+        return new ModelReply(null, List.of(new ModelToolCall("c1", "ask_user", Map.of("question", question), null)),
+                null);
     }
 
     private String run(String text) throws InterpretationException {
@@ -553,6 +631,15 @@ public class ToolLoopImplTest {
     }
 
     private String run(String text, int maxRounds, ToolCaller caller, boolean canReply) throws InterpretationException {
+        return reply(text, maxRounds, caller, canReply).text();
+    }
+
+    private InterpreterReply reply(String text) throws InterpretationException {
+        return reply(text, 5, CALLER, true);
+    }
+
+    private InterpreterReply reply(String text, int maxRounds, ToolCaller caller, boolean canReply)
+            throws InterpretationException {
         try {
             conversation.addMessage(ConversationRole.USER, text);
         } catch (ConversationException e) {

@@ -241,10 +241,11 @@ public class VoiceManagerImpl implements VoiceManager {
                 throw new InterpretationException(Objects.requireNonNullElse(e.getMessage(), "Invalid conversation id"),
                         e);
             }
-            return interpretationService.interpret(text, interpreters, conversation,
-                    ToolSelection.parse(nullSafeArgs.toolIdList()), locale, locationItem,
-                    voiceServiceResolver.getConfiguration().getSystemPrompt(), nullSafeArgs.caller(),
-                    !conversation.getId().isBlank());
+            return interpretationService
+                    .interpret(text, interpreters, conversation, ToolSelection.parse(nullSafeArgs.toolIdList()), locale,
+                            locationItem, voiceServiceResolver.getConfiguration().getSystemPrompt(),
+                            nullSafeArgs.caller(), !conversation.getId().isBlank())
+                    .text();
         }
 
         if (nullSafeArgs.hliIdList().isEmpty()) {

@@ -31,6 +31,7 @@ import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.voice.text.InterpreterContext;
+import org.openhab.core.voice.text.InterpreterReply;
 import org.openhab.core.voice.text.UnrecoverableInterpretationException;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationException;
@@ -93,7 +94,7 @@ public class ToolConfirmations {
      * @return the question, which is also added to the conversation
      * @throws UnrecoverableInterpretationException if the question could not be added to the conversation
      */
-    public String ask(Conversation conversation, Call call, String label, Locale locale)
+    public InterpreterReply ask(Conversation conversation, Call call, String label, Locale locale)
             throws UnrecoverableInterpretationException {
         String question = question(language(locale), label, call.arguments());
         int questionId;
@@ -112,7 +113,7 @@ public class ToolConfirmations {
             }
             pendingCalls.put(conversation, new PendingCall(call, now.plus(TIMEOUT), questionId, question));
         }
-        return question;
+        return InterpreterReply.question(question);
     }
 
     /**

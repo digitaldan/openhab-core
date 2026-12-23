@@ -20,6 +20,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.ResourceBundle;
+import java.util.stream.Collectors;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -29,6 +30,8 @@ import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolEffect;
 import org.openhab.core.tool.ToolExecutor;
 import org.openhab.core.tool.ToolExecutor.Outcome;
+import org.openhab.core.tool.ToolInput;
+import org.openhab.core.tool.ToolInputType;
 import org.openhab.core.tool.ToolNames;
 import org.openhab.core.tool.ToolPermissions;
 import org.openhab.core.tool.ToolSchemas;
@@ -36,6 +39,7 @@ import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.internal.text.interpreter.ToolConfirmations;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
+import org.openhab.core.voice.text.InterpreterReply;
 import org.openhab.core.voice.text.UnrecoverableInterpretationException;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationException;
@@ -71,6 +75,15 @@ import com.google.gson.JsonParseException;
 public class ToolLoopImpl implements ToolLoop {
 
     private static final String NOT_CONFIRMED_RESULT = "The call was not made, as the user must confirm it first.";
+    private static final String QUESTION = "question";
+    private static final String NO_QUESTION_RESULT = "Missing required input '" + QUESTION + "'.";
+    private static final ModelTool ASK_USER_TOOL = new ModelTool(ASK_USER,
+            "Asks the user a question and waits for the answer. Use it only when you cannot continue without the "
+                    + "answer. Do not use it to confirm a tool call, as the user is asked for that automatically.",
+            ToolSchemas.toJsonSchema(List.of(new ToolInput(QUESTION, ToolInputType.STRING,
+                    "The question, with everything the user needs to know to answer it", true))));
+    private static final String ASK_USER_PROMPT = "If you need an answer from the user, call the \"" + ASK_USER
+            + "\" tool instead of writing the question as your reply.";
     private static final String LANGUAGE_SUPPORT = "LanguageSupport";
     private static final ResourceBundle.Control LANGUAGE_SUPPORT_CONTROL = ResourceBundle.Control
             .getNoFallbackControl(ResourceBundle.Control.FORMAT_PROPERTIES);
@@ -91,7 +104,7 @@ public class ToolLoopImpl implements ToolLoop {
     }
 
     @Override
-    public String run(ChatModel model, InterpreterContext context, Locale locale, int maxRounds)
+    public InterpreterReply run(ChatModel model, InterpreterContext context, Locale locale, int maxRounds)
             throws InterpretationException {
         Conversation conversation = context.conversation();
         ToolCaller requestCaller = context.caller();
@@ -113,6 +126,12 @@ public class ToolLoopImpl implements ToolLoop {
         }
 
         String systemPrompt = Objects.requireNonNullElse(context.systemPrompt(), "");
+        // not offered on its own, as a model without tool support rejects any tool
+        boolean canAsk = context.canReply() && !tools.isEmpty() && !toolsByName.containsKey(ASK_USER);
+        if (canAsk) {
+            tools.add(ASK_USER_TOOL);
+            systemPrompt = systemPrompt.isBlank() ? ASK_USER_PROMPT : systemPrompt + "\n\n" + ASK_USER_PROMPT;
+        }
         List<ModelMessage> messages = history(conversation);
         // after a tool may have changed something, a failure must not let another interpreter make the change again
         boolean changed = false;
@@ -144,24 +163,34 @@ public class ToolLoopImpl implements ToolLoop {
                 addMessage(conversation, ConversationRole.THINKING, thinking);
             }
             String text = Objects.requireNonNullElse(reply.text(), "");
+            String question = canAsk ? question(reply) : "";
             boolean lastRound = round == maxRounds;
             // tool calls are not made in the last round, as no request is left to send their results to the model
-            if (reply.toolCalls().isEmpty() || (lastRound && !text.isBlank())) {
+            if (reply.toolCalls().isEmpty() || (lastRound && !text.isBlank() && question.isEmpty())) {
                 addMessage(conversation, ConversationRole.OPENHAB, text);
-                return text;
+                return InterpreterReply.answer(text);
             }
-            if (lastRound) {
+            if (lastRound && question.isEmpty()) {
                 break;
             }
-            if (!text.isBlank()) {
+            // some models also write the question as text
+            if (!text.isBlank() && !text.trim().equals(question)) {
                 addMessage(conversation, ConversationRole.OPENHAB, text);
                 messages.add(new ModelMessage.Assistant(text, thinking));
                 thinking = null;
             }
 
+            if (lastRound) {
+                return ask(conversation, question);
+            }
+
             messages.add(new ModelMessage.ToolCalls(reply.toolCalls(), thinking));
             boolean stored = false;
             for (ModelToolCall call : reply.toolCalls()) {
+                if (canAsk && ASK_USER.equals(call.name())) {
+                    messages.add(new ModelMessage.ToolResult(call.id(), call.name(), NO_QUESTION_RESULT));
+                    continue;
+                }
                 Tool tool = toolsByName.get(call.name());
                 if (tool == null) {
                     logger.debug("The model asked for the unknown tool '{}'", call.name());
@@ -189,16 +218,40 @@ public class ToolLoopImpl implements ToolLoop {
                 if (outcome.status() == Outcome.Status.NEEDS_CONFIRMATION && !context.canReply()) {
                     String answer = confirmations.unavailable(outcome.text(), locale);
                     addMessage(conversation, ConversationRole.OPENHAB, answer);
-                    return answer;
+                    return InterpreterReply.answer(answer);
                 }
                 if (outcome.status() == Outcome.Status.NEEDS_CONFIRMATION) {
                     return confirmations.ask(conversation, new ToolConfirmations.Call(uid, arguments, toolContext),
                             outcome.text(), locale);
                 }
             }
+            // asked after the other calls of the reply were made
+            if (!question.isEmpty()) {
+                return ask(conversation, question);
+            }
         }
         String message = text(locale, MODEL_NO_ANSWER).replace("<requests>", String.valueOf(maxRounds));
         throw changed ? new UnrecoverableInterpretationException(message) : new InterpretationException(message);
+    }
+
+    /**
+     * Returns the questions the model asks the user in the reply, or an empty string if none.
+     */
+    private static String question(ModelReply reply) {
+        return reply.toolCalls().stream().filter(call -> ASK_USER.equals(call.name()))
+                .map(call -> call.arguments().get(QUESTION)).filter(Objects::nonNull)
+                .map(question -> String.valueOf(question).trim()).filter(question -> !question.isEmpty())
+                .collect(Collectors.joining(" "));
+    }
+
+    /**
+     * Ends the request with a question. It is stored as a normal answer, so the reply of the user follows it in the
+     * history sent to the model.
+     */
+    private static InterpreterReply ask(Conversation conversation, String question)
+            throws UnrecoverableInterpretationException {
+        addMessage(conversation, ConversationRole.OPENHAB, question);
+        return InterpreterReply.question(question);
     }
 
     /**

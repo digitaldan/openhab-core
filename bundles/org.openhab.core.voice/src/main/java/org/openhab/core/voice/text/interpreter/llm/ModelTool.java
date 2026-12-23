@@ -17,7 +17,8 @@ import java.util.Map;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 
 /**
- * A tool as offered to a model. It is created by the {@link ToolLoop} from a {@link org.openhab.core.tool.Tool}.
+ * A tool as offered to a model. It is created by the {@link ToolLoop} from a {@link org.openhab.core.tool.Tool},
+ * except for {@link ToolLoop#ASK_USER}.
  *
  * @author Dan Cunningham - Initial contribution
  * @since 5.4.0

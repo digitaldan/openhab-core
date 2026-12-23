@@ -52,6 +52,7 @@ import org.openhab.core.tool.ToolRegistry;
 import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
+import org.openhab.core.voice.text.InterpreterReply;
 import org.openhab.core.voice.text.UnrecoverableInterpretationException;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationRole;
@@ -131,10 +132,10 @@ public class SentenceInterpreterTest {
         conversation.addMessage(ConversationRole.USER, "play Top Hits");
         ToolCaller dialogCaller = new ToolCaller(ToolSource.MODEL, "dan", Set.of(Role.ADMIN), "dialog");
 
-        String reply = interpreter.interpret(Locale.ENGLISH,
+        InterpreterReply reply = interpreter.interpret(Locale.ENGLISH,
                 new InterpreterContext(conversation, tools, "Office", null, dialogCaller, true));
 
-        assertEquals("Ok.", reply);
+        assertEquals(InterpreterReply.answer("Ok."), reply);
         ToolContext context = calledContext("radio");
         assertEquals("Office", context.locationItem());
         assertEquals("chat", context.conversationId());
@@ -245,7 +246,8 @@ public class SentenceInterpreterTest {
         addTool("anything", List.of(new ToolInput("thing", ToolInputType.STRING, "", true)), "unlock {thing}");
         Conversation conversation = new Conversation("chat");
 
-        assertEquals("Should I run Unlock (door: front)?", say(conversation, "unlock the front door", CALLER, true));
+        assertEquals(InterpreterReply.question("Should I run Unlock (door: front)?"),
+                ask(conversation, "unlock the front door", CALLER, true));
         verify(toolExecutor, never()).call(eq("unlock"), any(), any(), eq(true));
 
         assertEquals("The door is unlocked.", say(conversation, "Yes!", CALLER, true));
@@ -306,7 +308,7 @@ public class SentenceInterpreterTest {
         conversation.addMessage(ConversationRole.USER, "yes");
 
         assertNull(confirmations.takeConfirmed(conversation, CALLER, Locale.ENGLISH));
-        assertEquals("The door is unlocked.", interpreter.interpret(Locale.ENGLISH,
+        assertEquals(InterpreterReply.answer("The door is unlocked."), interpreter.interpret(Locale.ENGLISH,
                 new InterpreterContext(conversation, tools, null, null, CALLER, true)));
     }
 
@@ -381,6 +383,11 @@ public class SentenceInterpreterTest {
     }
 
     private String say(Conversation conversation, String text, ToolCaller caller, boolean canReply) throws Exception {
+        return ask(conversation, text, caller, canReply).text();
+    }
+
+    private InterpreterReply ask(Conversation conversation, String text, ToolCaller caller, boolean canReply)
+            throws Exception {
         conversation.addMessage(ConversationRole.USER, text);
         return interpreter.interpret(Locale.ENGLISH,
                 new InterpreterContext(conversation, tools, null, null, caller, canReply));

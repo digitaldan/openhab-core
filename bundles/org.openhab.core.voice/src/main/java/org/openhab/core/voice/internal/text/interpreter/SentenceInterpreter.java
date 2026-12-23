@@ -46,6 +46,7 @@ import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
+import org.openhab.core.voice.text.InterpreterReply;
 import org.openhab.core.voice.text.UnrecoverableInterpretationException;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationException;
@@ -124,11 +125,12 @@ public class SentenceInterpreter implements HumanLanguageInterpreter {
 
     @Override
     public String interpret(Locale locale, String text) throws InterpretationException {
-        return answer(locale, text, null, ToolCaller.anonymous(ToolSource.SENTENCE, null), null, false, null);
+        return answer(locale, text, null, ToolCaller.anonymous(ToolSource.SENTENCE, null), null, false, null).text();
     }
 
     @Override
-    public String interpret(Locale locale, InterpreterContext interpreterContext) throws InterpretationException {
+    public InterpreterReply interpret(Locale locale, InterpreterContext interpreterContext)
+            throws InterpretationException {
         Conversation conversation = interpreterContext.conversation();
         Conversation.Message message = conversation.getLastMessage();
         if (message == null || message.role() != ConversationRole.USER) {
@@ -148,7 +150,7 @@ public class SentenceInterpreter implements HumanLanguageInterpreter {
      * @param canReply whether the user can reply in the conversation
      * @param selected the tools that may be used, or {@code null} for all tools the caller may use
      */
-    private String answer(Locale locale, String text, @Nullable String speakerLocation, ToolCaller caller,
+    private InterpreterReply answer(Locale locale, String text, @Nullable String speakerLocation, ToolCaller caller,
             @Nullable Conversation conversation, boolean canReply, @Nullable Collection<Tool> selected)
             throws InterpretationException {
         ResourceBundle language = ResourceBundle.getBundle(LANGUAGE_SUPPORT, locale, LANGUAGE_SUPPORT_CONTROL);
@@ -285,12 +287,12 @@ public class SentenceInterpreter implements HumanLanguageInterpreter {
         }
     }
 
-    private static String reply(@Nullable Conversation conversation, String text)
+    private static InterpreterReply reply(@Nullable Conversation conversation, String text)
             throws UnrecoverableInterpretationException {
         if (conversation != null) {
             addMessage(conversation, ConversationRole.OPENHAB, text);
         }
-        return text;
+        return InterpreterReply.answer(text);
     }
 
     private static void addMessage(Conversation conversation, ConversationRole role, String content)

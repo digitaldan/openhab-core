@@ -72,6 +72,7 @@ import org.openhab.core.voice.stt.SpeechRecognitionEvent;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
+import org.openhab.core.voice.text.InterpreterReply;
 import org.openhab.core.voice.text.UnrecoverableInterpretationException;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.tts.TTSService;
@@ -112,6 +113,13 @@ public class DialogProcessorTest {
                 any(TimeUnit.class));
     }
 
+    private static HumanLanguageInterpreter silentInterpreter() {
+        return mock(HumanLanguageInterpreter.class,
+                invocation -> invocation.getMethod().getReturnType() == InterpreterReply.class
+                        ? InterpreterReply.answer("")
+                        : RETURNS_DEFAULTS.answer(invocation));
+    }
+
     private DialogContext createTestContext(List<HumanLanguageInterpreter> hlis) {
         AudioSource source = mock(AudioSource.class);
         AudioSink sink = mock(AudioSink.class);
@@ -121,8 +129,7 @@ public class DialogProcessorTest {
         Voice voice = mock(Voice.class);
         when(voice.getLocale()).thenReturn(Locale.ENGLISH);
         when(tts.getAvailableVoices()).thenReturn(Set.of(voice));
-        List<HumanLanguageInterpreter> interpreters = hlis.isEmpty() ? List.of(mock(HumanLanguageInterpreter.class))
-                : hlis;
+        List<HumanLanguageInterpreter> interpreters = hlis.isEmpty() ? List.of(silentInterpreter()) : hlis;
 
         return new DialogContext.Builder("keyword", Locale.ENGLISH).withSource(source).withSink(sink).withKS(ks)
                 .withSTT(stt).withTTS(tts).withVoice(voice).withHLIs(interpreters).build();
@@ -137,8 +144,7 @@ public class DialogProcessorTest {
         Voice voice = mock(Voice.class);
         when(voice.getLocale()).thenReturn(Locale.ENGLISH);
         when(tts.getAvailableVoices()).thenReturn(Set.of(voice));
-        List<HumanLanguageInterpreter> interpreters = hlis.isEmpty() ? List.of(mock(HumanLanguageInterpreter.class))
-                : hlis;
+        List<HumanLanguageInterpreter> interpreters = hlis.isEmpty() ? List.of(silentInterpreter()) : hlis;
 
         DialogContext.Builder builder = new DialogContext.Builder("keyword", Locale.ENGLISH).withSource(source)
                 .withSink(sink).withSTT(stt).withTTS(tts).withVoice(voice).withHLIs(interpreters);
@@ -188,7 +194,8 @@ public class DialogProcessorTest {
 
         when(hli1.interpret(any(Locale.class), any(InterpreterContext.class)))
                 .thenThrow(new InterpretationException("recoverable error"));
-        when(hli2.interpret(any(Locale.class), any(InterpreterContext.class))).thenReturn("success answer");
+        when(hli2.interpret(any(Locale.class), any(InterpreterContext.class)))
+                .thenReturn(InterpreterReply.answer("success answer"));
 
         DialogContext context = createTestContext(List.of(hli1, hli2));
         when(context.source().getId()).thenReturn("kitchen-mic");
@@ -222,7 +229,7 @@ public class DialogProcessorTest {
         when(hli.interpret(any(Locale.class), any(InterpreterContext.class))).thenAnswer(invocation -> {
             InterpreterContext interpreterContext = invocation.getArgument(1);
             offered.add(interpreterContext.tools().stream().map(Tool::getUID).toList());
-            return "answer";
+            return InterpreterReply.answer("answer");
         });
         DialogContext context = createTestContext(List.of(hli));
         DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
@@ -246,7 +253,8 @@ public class DialogProcessorTest {
     public void userCanReplyInAPersistentDialogOrASavedConversation(boolean persistent, String conversationId,
             boolean canReply) throws STTException, InterpretationException {
         HumanLanguageInterpreter hli = mock(HumanLanguageInterpreter.class);
-        when(hli.interpret(any(Locale.class), any(InterpreterContext.class))).thenReturn("answer");
+        when(hli.interpret(any(Locale.class), any(InterpreterContext.class)))
+                .thenReturn(InterpreterReply.answer("answer"));
         DialogContext context = createTestContext(List.of(hli));
         context = new DialogContext.Builder("keyword", Locale.ENGLISH).withDT(context.dt()).withSource(context.source())
                 .withSink(context.sink()).withSTT(context.stt()).withTTS(context.tts()).withVoice(context.voice())
@@ -1425,9 +1433,106 @@ public class DialogProcessorTest {
         assertEquals(DialogProcessor.DialogState.IDLE, processor.getState());
     }
 
+    @Test
+    public void questionIsListenedForWithoutFollowUpListening() throws STTException, InterpretationException {
+        HumanLanguageInterpreter hli = mock(HumanLanguageInterpreter.class);
+        when(hli.interpret(any(Locale.class), any(InterpreterContext.class)))
+                .thenReturn(InterpreterReply.question("Which room?")).thenReturn(InterpreterReply.answer("answer"));
+        DialogContext context = createTestContext(List.of(hli));
+        CompletableFuture<@Nullable Void> playback = new CompletableFuture<>();
+        when(speechSynthesizer.say(eq("Which room?"), any(), any(), any(), any())).thenReturn(playback);
+        DialogProcessor processor = createFollowUpProcessor(context);
+        processor.start();
+
+        processor.startSimpleDialog();
+        recognitionListener().sttEventReceived(new SpeechRecognitionEvent("turn on the light", 1.0f));
+        verify(audioDriver, never()).startRecognition(any(), any(), any());
+
+        playback.complete(null);
+        assertEquals(DialogProcessor.DialogState.LISTENING, processor.getState());
+        verify(eventListener, never()).onReleaseGroup(context);
+
+        followUpListener().sttEventReceived(new SpeechRecognitionEvent("the kitchen", 1.0f));
+
+        verify(speechSynthesizer).say(eq("answer"), any(), any(), any(), any());
+        verify(audioDriver, times(1)).startRecognition(any(), isNull(), any());
+        assertEquals(DialogProcessor.DialogState.WAITING_FOR_TRIGGER, processor.getState());
+        verify(eventListener).onReleaseGroup(context);
+    }
+
+    @Test
+    public void unansweredQuestionEndsQuietly() throws STTException, InterpretationException {
+        DialogContext context = createTestContext(List.of(askingInterpreter()));
+        when(speechSynthesizer.say(any(), any(), any(), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        DialogProcessor processor = createFollowUpProcessor(context);
+        processor.start();
+
+        processor.startSimpleDialog();
+        recognitionListener().sttEventReceived(new SpeechRecognitionEvent("turn on the light", 1.0f));
+        followUpListener().sttEventReceived(new SpeechRecognitionErrorEvent("no results"));
+
+        verify(speechSynthesizer, never()).say(eq("no results"), any(), any(), any(), any());
+        assertEquals(DialogProcessor.DialogState.WAITING_FOR_TRIGGER, processor.getState());
+        verify(eventListener).onReleaseGroup(context);
+    }
+
+    @Test
+    public void replyToAQuestionIsNotCountedAsAFollowUp() throws STTException, InterpretationException {
+        when(eventListener.shouldListenForFollowUp(any())).thenReturn(true);
+        HumanLanguageInterpreter hli = mock(HumanLanguageInterpreter.class);
+        when(hli.interpret(any(Locale.class), any(InterpreterContext.class)))
+                .thenReturn(InterpreterReply.question("Which room?")).thenReturn(InterpreterReply.answer("answer"));
+        DialogContext context = createTestContext(List.of(hli));
+        when(speechSynthesizer.say(any(), any(), any(), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        DialogProcessor processor = createFollowUpProcessor(context);
+        processor.start();
+
+        processor.startSimpleDialog();
+        recognitionListener().sttEventReceived(new SpeechRecognitionEvent("turn on the light", 1.0f));
+        followUpListener().sttEventReceived(new SpeechRecognitionEvent("the kitchen", 1.0f));
+
+        verify(audioDriver, times(2)).startRecognition(any(), isNull(), any());
+        assertEquals(DialogProcessor.DialogState.LISTENING, processor.getState());
+
+        followUpListener().sttEventReceived(new SpeechRecognitionEvent("and the hallway", 1.0f));
+
+        verify(audioDriver, times(2)).startRecognition(any(), isNull(), any());
+        assertEquals(DialogProcessor.DialogState.WAITING_FOR_TRIGGER, processor.getState());
+    }
+
+    @Test
+    public void questionsAreLimited() throws STTException, InterpretationException {
+        DialogContext context = createTestContext(List.of(askingInterpreter()));
+        when(speechSynthesizer.say(any(), any(), any(), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        DialogProcessor processor = createFollowUpProcessor(context);
+        processor.start();
+
+        processor.startSimpleDialog();
+        recognitionListener().sttEventReceived(new SpeechRecognitionEvent("turn on the light", 1.0f));
+        for (int i = 0; i < DialogProcessor.MAX_QUESTIONS; i++) {
+            assertEquals(DialogProcessor.DialogState.LISTENING, processor.getState());
+            followUpListener().sttEventReceived(new SpeechRecognitionEvent("something on the TV", 1.0f));
+        }
+
+        verify(audioDriver, times(DialogProcessor.MAX_QUESTIONS)).startRecognition(any(), isNull(), any());
+        assertEquals(DialogProcessor.DialogState.WAITING_FOR_TRIGGER, processor.getState());
+        verify(eventListener).onReleaseGroup(context);
+    }
+
+    private HumanLanguageInterpreter askingInterpreter() throws InterpretationException {
+        HumanLanguageInterpreter hli = mock(HumanLanguageInterpreter.class);
+        when(hli.interpret(any(Locale.class), any(InterpreterContext.class)))
+                .thenReturn(InterpreterReply.question("Which room?"));
+        return hli;
+    }
+
     private HumanLanguageInterpreter answeringInterpreter() throws InterpretationException {
         HumanLanguageInterpreter hli = mock(HumanLanguageInterpreter.class);
-        when(hli.interpret(any(Locale.class), any(InterpreterContext.class))).thenReturn("answer");
+        when(hli.interpret(any(Locale.class), any(InterpreterContext.class)))
+                .thenReturn(InterpreterReply.answer("answer"));
         return hli;
     }
 
@@ -1463,7 +1568,7 @@ public class DialogProcessorTest {
         when(hli.interpret(any(Locale.class), any(InterpreterContext.class))).thenAnswer(invocation -> {
             enterInterpretLatch.countDown();
             assertTrue(stopLatch.await(5, TimeUnit.SECONDS));
-            return "answer";
+            return InterpreterReply.answer("answer");
         });
 
         DialogContext context = createTestContext(List.of(hli));
@@ -1627,7 +1732,7 @@ public class DialogProcessorTest {
         when(hli.interpret(any(Locale.class), any(InterpreterContext.class))).thenAnswer(invocation -> {
             enterInterpretLatch.countDown();
             finishInterpretLatch.await(5, TimeUnit.SECONDS);
-            return "Answer";
+            return InterpreterReply.answer("Answer");
         });
 
         CountDownLatch enterSpeakLatch = new CountDownLatch(1);

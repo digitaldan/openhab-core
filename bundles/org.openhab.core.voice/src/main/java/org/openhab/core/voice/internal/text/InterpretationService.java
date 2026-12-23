@@ -26,6 +26,7 @@ import org.openhab.core.voice.internal.VoiceConfigurationConstants;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
+import org.openhab.core.voice.text.InterpreterReply;
 import org.openhab.core.voice.text.UnrecoverableInterpretationException;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationException;
@@ -102,12 +103,12 @@ public class InterpretationService {
      * @param baseSystemPrompt optional base LLM system prompt
      * @param caller the caller, used to check the permissions of tool calls
      * @param canReply whether the user can reply to the answer in the same conversation, e.g. to confirm a tool call
-     * @return the interpretation result
+     * @return the reply of the first interpreter that handled the text
      * @throws InterpretationException if the text exceeds the configured maximum length (it is then neither added to
      *             the conversation nor passed to an interpreter), or if interpretation fails
      */
-    public String interpret(String text, List<HumanLanguageInterpreter> interpreters, Conversation conversation,
-            List<String> toolUids, @Nullable Locale locale, @Nullable String locationItem,
+    public InterpreterReply interpret(String text, List<HumanLanguageInterpreter> interpreters,
+            Conversation conversation, List<String> toolUids, @Nullable Locale locale, @Nullable String locationItem,
             @Nullable String baseSystemPrompt, ToolCaller caller, boolean canReply) throws InterpretationException {
         checkTextLength(text);
         int userMessageId;
@@ -132,9 +133,9 @@ public class InterpretationService {
                 conversation.removeSinceMessage(userMessageId + 1);
             }
             try {
-                String answer = interpreter.interpret(nullSafeLocale, context);
-                logger.debug("Interpretation result from interpreter '{}': {}", interpreter.getId(), answer);
-                return answer;
+                InterpreterReply reply = interpreter.interpret(nullSafeLocale, context);
+                logger.debug("Interpretation result from interpreter '{}': {}", interpreter.getId(), reply);
+                return reply;
             } catch (UnrecoverableInterpretationException e) {
                 logger.debug("Unrecoverable interpretation exception from interpreter '{}': {}", interpreter.getId(),
                         e.getMessage());

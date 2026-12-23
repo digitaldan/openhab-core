@@ -196,7 +196,7 @@ public class StandardInterpreterTest {
         Conversation conversation1 = new Conversation("c1");
         conversation1.addMessage(ConversationRole.USER, "turn on light");
         InterpreterContext context1 = new InterpreterContext(conversation1, tools, "kitchen", null);
-        assertEquals(OK_RESPONSE, standardInterpreter.interpret(Locale.ENGLISH, context1));
+        assertEquals(OK_RESPONSE, standardInterpreter.interpret(Locale.ENGLISH, context1).text());
         verify(eventPublisherMock, times(1)).post(ItemEventFactory.createCommandEvent("light1", OnOffType.ON, any()));
 
         reset(eventPublisherMock);
@@ -204,7 +204,7 @@ public class StandardInterpreterTest {
         Conversation conversation2 = new Conversation("c2");
         conversation2.addMessage(ConversationRole.USER, "turn on light");
         InterpreterContext context2 = new InterpreterContext(conversation2, tools, "livingRoom", null);
-        assertEquals(OK_RESPONSE, standardInterpreter.interpret(Locale.ENGLISH, context2));
+        assertEquals(OK_RESPONSE, standardInterpreter.interpret(Locale.ENGLISH, context2).text());
         verify(eventPublisherMock, times(1)).post(ItemEventFactory.createCommandEvent("light2", OnOffType.ON, any()));
     }
 
@@ -832,7 +832,7 @@ public class StandardInterpreterTest {
         assertEquals(ConversationRole.USER, conversation.getMessages().getFirst().role());
         InterpreterContext context = new InterpreterContext(conversation, tools, null, null);
 
-        assertEquals(OK_RESPONSE, standardInterpreter.interpret(Locale.ENGLISH, context));
+        assertEquals(OK_RESPONSE, standardInterpreter.interpret(Locale.ENGLISH, context).text());
         verify(eventPublisherMock, times(1))
                 .post(ItemEventFactory.createCommandEvent("light", OnOffType.ON, VoiceManager.VOICE_SOURCE));
         assertEquals(4, conversation.getMessages().size());
@@ -862,7 +862,7 @@ public class StandardInterpreterTest {
         conversation.addMessage(ConversationRole.USER, "turn on light");
         InterpreterContext context = new InterpreterContext(conversation, tools, null, null);
 
-        String result = standardInterpreter.interpret(Locale.ENGLISH, context);
+        String result = standardInterpreter.interpret(Locale.ENGLISH, context).text();
         assertEquals(stateAlreadySingleMessage(Locale.ENGLISH, "ON"), result);
         verify(eventPublisherMock, never()).post(any());
         assertEquals(2, conversation.getMessages().size());

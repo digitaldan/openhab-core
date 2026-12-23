@@ -55,6 +55,7 @@ import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpretationResult;
 import org.openhab.core.voice.text.InterpreterContext;
+import org.openhab.core.voice.text.InterpreterReply;
 import org.openhab.core.voice.text.UnrecoverableInterpretationException;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationException;
@@ -240,7 +241,8 @@ public abstract class AbstractRuleBasedInterpreter implements HumanLanguageInter
     }
 
     @Override
-    public String interpret(Locale locale, InterpreterContext interpreterContext) throws InterpretationException {
+    public InterpreterReply interpret(Locale locale, InterpreterContext interpreterContext)
+            throws InterpretationException {
         Conversation.Message message = interpreterContext.conversation().getLastMessage();
         if (message == null || message.role() != ConversationRole.USER) {
             throw new InterpretationException("Last conversation message is not a user message");
@@ -254,7 +256,7 @@ public abstract class AbstractRuleBasedInterpreter implements HumanLanguageInter
                 throw new UnrecoverableInterpretationException(errMsg != null ? errMsg : "Unknown conversation error");
             }
         }
-        return response;
+        return InterpreterReply.answer(response);
     }
 
     private String interpret(Locale locale, String text, @Nullable InterpreterContext interpreterContext)

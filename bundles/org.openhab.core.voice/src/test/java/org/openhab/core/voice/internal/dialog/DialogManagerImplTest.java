@@ -70,6 +70,7 @@ import org.openhab.core.voice.stt.SpeechRecognitionEvent;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.HumanLanguageInterpreterRegistry;
 import org.openhab.core.voice.text.InterpretationException;
+import org.openhab.core.voice.text.InterpreterReply;
 import org.openhab.core.voice.text.conversation.ConversationManager;
 import org.openhab.core.voice.tts.TTSService;
 import org.openhab.core.voice.tts.TTSServiceRegistry;
@@ -106,7 +107,9 @@ public class DialogManagerImplTest {
     private @NonNullByDefault({}) DialogManagerImpl dialogManager;
 
     @BeforeEach
-    public void setUp() {
+    public void setUp() throws InterpretationException {
+        when(interpretationService.interpret(any(), any(), any(), any(), any(), any(), any(), any(), anyBoolean()))
+                .thenReturn(InterpreterReply.answer("answer"));
         when(localeProvider.getLocale()).thenReturn(Locale.ENGLISH);
         when(voiceServiceResolver.getConfiguration())
                 .thenReturn(new VoiceManagerConfiguration(mock(ConfigDescriptionRegistry.class)));
@@ -848,7 +851,7 @@ public class DialogManagerImplTest {
                 .thenAnswer(inv -> {
                     enterInterpretLatch.countDown();
                     assertTrue(finishInterpretLatch.await(5, TimeUnit.SECONDS));
-                    return "ok";
+                    return InterpreterReply.answer("ok");
                 });
 
         DialogContext context = createValidContext("source-interpret", "sink-interpret");

@@ -17,6 +17,7 @@ import java.util.Locale;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
+import org.openhab.core.voice.text.InterpreterReply;
 import org.openhab.core.voice.text.UnrecoverableInterpretationException;
 
 /**
@@ -31,6 +32,9 @@ import org.openhab.core.voice.text.UnrecoverableInterpretationException;
  * the conversation answers that question with a localized "yes", the loop makes the call and the model words the
  * answer. Any other message cancels the call. If the user cannot reply in the same conversation, see
  * {@link InterpreterContext#canReply()}, the call is not made and the answer says that it must be confirmed.
+ * <p>
+ * If the user can reply and there are tools to offer, the model is also offered the tool {@value #ASK_USER} to ask the
+ * user a question. The loop then ends with the question, and the model gets the answer with the next message.
  *
  * @author Dan Cunningham - Initial contribution
  * @since 5.4.0
@@ -39,19 +43,24 @@ import org.openhab.core.voice.text.UnrecoverableInterpretationException;
 public interface ToolLoop {
 
     /**
+     * The name of the tool that a model calls to ask the user a question.
+     */
+    String ASK_USER = "ask_user";
+
+    /**
      * Answers the last user message in the conversation.
      *
      * @param model the model
      * @param context the interpreter context
      * @param locale the locale of the request
      * @param maxRounds the maximum number of requests to the model
-     * @return the answer, which is also added to the conversation
+     * @return the answer or a question to the user, which is also added to the conversation
      * @throws UnrecoverableInterpretationException if a tool call failed and the conversation should end, if the
      *             conversation could not be updated, or if the model failed or {@code maxRounds} was reached after a
      *             tool changed something, so no other interpreter repeats the change
      * @throws InterpretationException if the model failed or {@code maxRounds} was reached before a tool changed
      *             something, so the next interpreter can try
      */
-    String run(ChatModel model, InterpreterContext context, Locale locale, int maxRounds)
+    InterpreterReply run(ChatModel model, InterpreterContext context, Locale locale, int maxRounds)
             throws InterpretationException;
 }

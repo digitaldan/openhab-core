@@ -39,6 +39,7 @@ import org.openhab.core.voice.internal.VoiceConfigurationConstants;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
+import org.openhab.core.voice.text.InterpreterReply;
 import org.openhab.core.voice.text.UnrecoverableInterpretationException;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationRole;
@@ -82,12 +83,13 @@ public class InterpretationServiceTest {
 
     @Test
     public void interpretSuccessOnFirstInterpreter() throws Exception {
-        when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class))).thenReturn("success answer");
+        when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class)))
+                .thenReturn(InterpreterReply.answer("success answer"));
 
-        String result = service.interpret("turn on light", List.of(hli1, hli2), conversation, List.of(), Locale.ENGLISH,
-                null, "base", CALLER, true);
+        InterpreterReply result = service.interpret("turn on light", List.of(hli1, hli2), conversation, List.of(),
+                Locale.ENGLISH, null, "base", CALLER, true);
 
-        assertEquals("success answer", result);
+        assertEquals(InterpreterReply.answer("success answer"), result);
         verify(conversation).addMessage(ConversationRole.USER, "turn on light");
         verify(hli1).interpret(eq(Locale.ENGLISH), any(InterpreterContext.class));
         verify(hli2, never()).interpret(any(Locale.class), any(InterpreterContext.class));
@@ -97,12 +99,13 @@ public class InterpretationServiceTest {
     public void interpretFallsBackOnExceptionToNextInterpreter() throws Exception {
         when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class)))
                 .thenThrow(new InterpretationException("hli1 failed"));
-        when(hli2.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class))).thenReturn("hli2 answer");
+        when(hli2.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class)))
+                .thenReturn(InterpreterReply.answer("hli2 answer"));
 
-        String result = service.interpret("turn on light", List.of(hli1, hli2), conversation, List.of(), Locale.ENGLISH,
-                null, "base", CALLER, true);
+        InterpreterReply result = service.interpret("turn on light", List.of(hli1, hli2), conversation, List.of(),
+                Locale.ENGLISH, null, "base", CALLER, true);
 
-        assertEquals("hli2 answer", result);
+        assertEquals(InterpreterReply.answer("hli2 answer"), result);
         verify(hli1).interpret(eq(Locale.ENGLISH), any(InterpreterContext.class));
         verify(hli2).interpret(eq(Locale.ENGLISH), any(InterpreterContext.class));
     }
@@ -121,11 +124,11 @@ public class InterpretationServiceTest {
             InterpreterContext context = invocation.getArgument(1);
             Conversation.Message last = Objects.requireNonNull(context.conversation().getLastMessage());
             assertEquals(ConversationRole.USER, last.role());
-            return "hli2 answer";
+            return InterpreterReply.answer("hli2 answer");
         });
 
-        assertEquals("hli2 answer", service.interpret("turn on light", List.of(hli1, hli2), realConversation, List.of(),
-                Locale.ENGLISH, null, "base", CALLER, true));
+        assertEquals(InterpreterReply.answer("hli2 answer"), service.interpret("turn on light", List.of(hli1, hli2),
+                realConversation, List.of(), Locale.ENGLISH, null, "base", CALLER, true));
         assertEquals(1, realConversation.getMessages().size());
     }
 
@@ -152,7 +155,8 @@ public class InterpretationServiceTest {
     @Test
     public void interpretPassesCallerToInterpreter() throws Exception {
         ToolCaller admin = new ToolCaller(ToolSource.MODEL, "alice", Set.of(Role.ADMIN), null);
-        when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class))).thenReturn("success answer");
+        when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class)))
+                .thenReturn(InterpreterReply.answer("success answer"));
 
         service.interpret("turn on light", List.of(hli1), conversation, List.of(), Locale.ENGLISH, null, "base", admin,
                 true);
@@ -190,7 +194,8 @@ public class InterpretationServiceTest {
         Tool light = tool("light");
         Tool radio = tool("radio");
         when(toolRegistry.getTools(CALLER, Set.of())).thenReturn(List.of(light, radio));
-        when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class))).thenReturn("success answer");
+        when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class)))
+                .thenReturn(InterpreterReply.answer("success answer"));
 
         service.interpret("turn on light", List.of(hli1), conversation, List.of("*"), Locale.ENGLISH, null, "base",
                 CALLER, true);
@@ -203,7 +208,8 @@ public class InterpretationServiceTest {
     public void interpretOffersNoToolsForAnEmptySelection() throws Exception {
         Tool light = tool("light");
         when(toolRegistry.getTools(CALLER, Set.of())).thenReturn(List.of(light));
-        when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class))).thenReturn("success answer");
+        when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class)))
+                .thenReturn(InterpreterReply.answer("success answer"));
 
         service.interpret("turn on light", List.of(hli1), conversation, List.of(), Locale.ENGLISH, null, "base", CALLER,
                 true);
@@ -216,7 +222,8 @@ public class InterpretationServiceTest {
         Tool light = tool("light");
         Tool radio = tool("radio");
         when(toolRegistry.getTools(CALLER, Set.of())).thenReturn(List.of(light, radio));
-        when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class))).thenReturn("success answer");
+        when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class)))
+                .thenReturn(InterpreterReply.answer("success answer"));
 
         service.interpret("turn on light", List.of(hli1), conversation, List.of("radio", "admin-tool"), Locale.ENGLISH,
                 null, "base", CALLER, true);
@@ -228,7 +235,8 @@ public class InterpretationServiceTest {
     @ParameterizedTest
     @ValueSource(booleans = { true, false })
     public void interpretTellsInterpretersWhetherTheUserCanReply(boolean canReply) throws Exception {
-        when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class))).thenReturn("success answer");
+        when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class)))
+                .thenReturn(InterpreterReply.answer("success answer"));
 
         service.interpret("unlock the door", List.of(hli1), conversation, List.of(), Locale.ENGLISH, null, "base",
                 CALLER, canReply);
@@ -240,7 +248,8 @@ public class InterpretationServiceTest {
     public void interpretEnrichesSystemPromptAndPassesToContext() throws Exception {
         when(systemPromptEnricher.enrich(eq("base prompt"), any(), eq(Locale.ENGLISH), any()))
                 .thenReturn(new SystemPromptEnricher.EnrichedPrompt("enriched prompt", List.of()));
-        when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class))).thenReturn("success answer");
+        when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class)))
+                .thenReturn(InterpreterReply.answer("success answer"));
 
         service.interpret("turn on light", List.of(hli1), conversation, List.of(), Locale.ENGLISH, null, "base prompt",
                 CALLER, true);
@@ -265,16 +274,18 @@ public class InterpretationServiceTest {
     @Test
     public void interpretAcceptsTextOfMaximumLength() throws Exception {
         String text = "a".repeat(VoiceConfigurationConstants.DEFAULT_MAX_USER_TEXT_LENGTH);
-        when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class))).thenReturn("success answer");
+        when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class)))
+                .thenReturn(InterpreterReply.answer("success answer"));
 
-        assertEquals("success answer", service.interpret(text, List.of(hli1), conversation, List.of(), Locale.ENGLISH,
-                null, "base", CALLER, true));
+        assertEquals(InterpreterReply.answer("success answer"), service.interpret(text, List.of(hli1), conversation,
+                List.of(), Locale.ENGLISH, null, "base", CALLER, true));
         verify(conversation).addMessage(ConversationRole.USER, text);
     }
 
     @Test
     public void maxTextLengthIsTakenFromConfigurationAndUpdated() throws Exception {
-        when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class))).thenReturn("success answer");
+        when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class)))
+                .thenReturn(InterpreterReply.answer("success answer"));
         LocaleProvider localeProvider = mock(LocaleProvider.class);
         service = new InterpretationService(localeProvider, systemPromptEnricher, toolRegistry,
                 Map.of(VoiceConfigurationConstants.CONFIG_MAX_USER_TEXT_LENGTH, "2000"));
@@ -284,8 +295,8 @@ public class InterpretationServiceTest {
                 conversation, List.of(), Locale.ENGLISH, null, "base", CALLER, true));
 
         service.modified(Map.of(VoiceConfigurationConstants.CONFIG_MAX_USER_TEXT_LENGTH, 3000));
-        assertEquals("success answer", service.interpret("a".repeat(3000), List.of(hli1), conversation, List.of(),
-                Locale.ENGLISH, null, "base", CALLER, true));
+        assertEquals(InterpreterReply.answer("success answer"), service.interpret("a".repeat(3000), List.of(hli1),
+                conversation, List.of(), Locale.ENGLISH, null, "base", CALLER, true));
         assertThrows(InterpretationException.class, () -> service.checkTextLength("a".repeat(3001)));
     }
 
