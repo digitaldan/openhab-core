@@ -256,14 +256,14 @@ public class ToolLoopImpl implements ToolLoop {
     }
 
     /**
-     * Adds a question or answer to the text the model sent with its calls, unless the text already contains it.
+     * Adds a question or answer to the text the model sent with its calls, unless the text already ends with it.
      */
     private static String join(String text, String addition) {
         String trimmed = text.trim();
         if (trimmed.isEmpty()) {
             return addition;
         }
-        return trimmed.contains(addition) ? trimmed : trimmed + "\n\n" + addition;
+        return trimmed.endsWith(addition) ? trimmed : trimmed + "\n\n" + addition;
     }
 
     /**
