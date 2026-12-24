@@ -12,18 +12,20 @@
  */
 package org.openhab.core.automation.internal;
 
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -78,7 +80,7 @@ public class RuleEngineStartTest {
      */
     @ParameterizedTest
     @ValueSource(strings = { "0", "2" })
-    public void startsWhenTheQueuedRunOfAStartLevelRuleIsDropped(String poolSize) throws Exception {
+    public void startsAndReturnsWhenQueuedRunsAreDropped(String poolSize) throws Exception {
         setRulesThreadPoolSize(poolSize);
         Rule rule = RuleBuilder.create(RULE_UID).withTriggers(ModuleBuilder.createTrigger().withId("trigger")
                 .withTypeUID(SystemTriggerHandler.STARTLEVEL_MODULE_TYPE_ID)
@@ -113,11 +115,25 @@ public class RuleEngineStartTest {
             engine.runAsync(RULE_UID);
             assertTrue(running.await(10, TimeUnit.SECONDS));
             engine.onReadyMarkerAdded(new ReadyMarker("", ""));
-            while (!isEngineWaitingForTheRun()) {
+            while (!isWaitingForTheRun("OH-ruleengine")) {
+                Thread.onSpinWait();
+            }
+            CompletableFuture<Map<String, @Nullable Object>> runNow = new CompletableFuture<>();
+            Thread caller = new Thread(() -> {
+                try {
+                    runNow.complete(engine.runNow(RULE_UID));
+                } catch (RuntimeException e) {
+                    runNow.completeExceptionally(e);
+                }
+            }, "runNow");
+            caller.setDaemon(true);
+            caller.start();
+            while (!isWaitingForTheRun("runNow")) {
                 Thread.onSpinWait();
             }
             engine.setEnabled(RULE_UID, false);
 
+            assertEquals(Map.of(), runNow.get(10, TimeUnit.SECONDS));
             verify(readyService, timeout(10000)).markReady(any());
             assertTrue(engine.isStarted());
         } finally {
@@ -127,9 +143,9 @@ public class RuleEngineStartTest {
         }
     }
 
-    private static boolean isEngineWaitingForTheRun() {
+    private static boolean isWaitingForTheRun(String threadName) {
         return Thread.getAllStackTraces().entrySet().stream()
-                .filter(thread -> thread.getKey().getName().startsWith("OH-ruleengine"))
+                .filter(thread -> thread.getKey().getName().startsWith(threadName))
                 .flatMap(thread -> Stream.of(thread.getValue())).anyMatch(frame -> "get".equals(frame.getMethodName())
                         && frame.getClassName().matches("java.util.concurrent.(FutureTask|CompletableFuture)"));
     }

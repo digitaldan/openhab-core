@@ -1207,6 +1207,8 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
             Thread.currentThread().interrupt();
         } catch (ExecutionException e) {
             logger.error("Failed to execute rule '{}': ", ruleUID, e.getCause());
+        } catch (CancellationException e) {
+            logger.debug("Execution of rule '{}' was cancelled", ruleUID);
         }
         return Map.of();
     }
