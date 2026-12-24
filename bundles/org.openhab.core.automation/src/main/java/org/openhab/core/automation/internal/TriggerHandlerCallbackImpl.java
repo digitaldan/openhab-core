@@ -124,7 +124,12 @@ public class TriggerHandlerCallbackImpl implements TriggerHandlerCallback {
 
     public void dispose() {
         synchronized (this) {
-            executor.shutdownNow();
+            for (Runnable dropped : executor.shutdownNow()) {
+                // Otherwise callers would wait forever for a run that never starts
+                if (dropped instanceof Future<?> run) {
+                    run.cancel(false);
+                }
+            }
         }
         // The executor drops queued tasks without ending their runs
         for (CompletableFuture<?> run : queuedRuns.keySet()) {

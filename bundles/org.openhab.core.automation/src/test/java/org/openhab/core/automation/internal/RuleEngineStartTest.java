@@ -77,7 +77,7 @@ public class RuleEngineStartTest {
      * @param poolSize the size of the shared pool of the rules, or 0 for a thread per rule
      */
     @ParameterizedTest
-    @ValueSource(strings = "2")
+    @ValueSource(strings = { "0", "2" })
     public void startsWhenTheQueuedRunOfAStartLevelRuleIsDropped(String poolSize) throws Exception {
         setRulesThreadPoolSize(poolSize);
         Rule rule = RuleBuilder.create(RULE_UID).withTriggers(ModuleBuilder.createTrigger().withId("trigger")
