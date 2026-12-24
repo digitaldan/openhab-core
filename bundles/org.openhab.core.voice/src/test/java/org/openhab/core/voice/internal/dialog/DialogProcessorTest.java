@@ -49,6 +49,10 @@ import org.openhab.core.audio.AudioSource;
 import org.openhab.core.i18n.LocaleProvider;
 import org.openhab.core.tool.Tool;
 import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolEffect;
+import org.openhab.core.tool.ToolExecutor;
+import org.openhab.core.tool.ToolExecutor.Outcome;
+import org.openhab.core.tool.ToolPermissions;
 import org.openhab.core.tool.ToolRegistry;
 import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.dialog.DialogContext;
@@ -61,6 +65,8 @@ import org.openhab.core.voice.dialog.trigger.ks.KSpottedEvent;
 import org.openhab.core.voice.internal.VoiceI18nProvider;
 import org.openhab.core.voice.internal.text.InterpretationService;
 import org.openhab.core.voice.internal.text.SystemPromptEnricher;
+import org.openhab.core.voice.internal.text.interpreter.ToolConfirmations;
+import org.openhab.core.voice.internal.text.interpreter.llm.ToolLoopImpl;
 import org.openhab.core.voice.internal.tts.SpeechSynthesizer;
 import org.openhab.core.voice.stt.RecognitionStartEvent;
 import org.openhab.core.voice.stt.RecognitionStopEvent;
@@ -75,6 +81,10 @@ import org.openhab.core.voice.text.InterpreterContext;
 import org.openhab.core.voice.text.InterpreterReply;
 import org.openhab.core.voice.text.UnrecoverableInterpretationException;
 import org.openhab.core.voice.text.conversation.Conversation;
+import org.openhab.core.voice.text.interpreter.llm.ChatModel;
+import org.openhab.core.voice.text.interpreter.llm.ModelReply;
+import org.openhab.core.voice.text.interpreter.llm.ModelToolCall;
+import org.openhab.core.voice.text.interpreter.llm.ToolLoop;
 import org.openhab.core.voice.tts.TTSService;
 import org.openhab.core.voice.tts.Voice;
 
@@ -1520,6 +1530,50 @@ public class DialogProcessorTest {
         verify(audioDriver, times(DialogProcessor.MAX_QUESTIONS)).startRecognition(any(), isNull(), any());
         assertEquals(DialogProcessor.DialogState.WAITING_FOR_TRIGGER, processor.getState());
         verify(eventListener).onReleaseGroup(context);
+    }
+
+    @Test
+    public void riskyCallIsMadeOnceAfterTheUserConfirmsItInTheDialog() throws Exception {
+        Tool unlock = mock(Tool.class);
+        when(unlock.getUID()).thenReturn("unlock");
+        when(unlock.getDescription(any())).thenReturn("Unlocks the door");
+        when(unlock.getInputs(any())).thenReturn(List.of());
+        when(unlock.getEffect()).thenReturn(ToolEffect.RISKY);
+        when(toolRegistry.getTools(any(), any())).thenReturn(List.of(unlock));
+        ToolPermissions permissions = mock(ToolPermissions.class);
+        when(permissions.check(any(), any())).thenReturn(ToolPermissions.Decision.CONFIRM);
+        ToolExecutor executor = mock(ToolExecutor.class);
+        when(executor.call(eq("unlock"), any(), any(), eq(false)))
+                .thenReturn(new Outcome(Outcome.Status.NEEDS_CONFIRMATION, "Unlock"));
+        when(executor.call(eq("unlock"), any(), any(), eq(true)))
+                .thenReturn(new Outcome(Outcome.Status.DONE, "unlocked"));
+        ChatModel model = mock(ChatModel.class);
+        when(model.send(any()))
+                .thenReturn(new ModelReply(null, List.of(new ModelToolCall("c1", "unlock", Map.of(), null)), null))
+                .thenReturn(new ModelReply("The door is unlocked.", List.of(), null));
+        ToolLoop loop = new ToolLoopImpl(executor, permissions, new ToolConfirmations());
+        HumanLanguageInterpreter hli = mock(HumanLanguageInterpreter.class);
+        when(hli.interpret(any(Locale.class), any(InterpreterContext.class)))
+                .thenAnswer(invocation -> loop.run(model, invocation.getArgument(1), invocation.getArgument(0), 5));
+        DialogContext context = createTestContext(List.of(hli));
+        when(context.source().getId()).thenReturn("kitchen-mic");
+        when(speechSynthesizer.say(any(), any(), any(), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        DialogProcessor processor = createFollowUpProcessor(context);
+        processor.start();
+
+        processor.startSimpleDialog();
+        recognitionListener().sttEventReceived(new SpeechRecognitionEvent("unlock the door", 1.0f));
+
+        verify(speechSynthesizer).say(eq("Should I run Unlock?"), any(), any(), any(), any());
+        assertEquals(DialogProcessor.DialogState.LISTENING, processor.getState());
+        verify(executor, never()).call(any(), any(), any(), eq(true));
+
+        followUpListener().sttEventReceived(new SpeechRecognitionEvent("yes", 1.0f));
+
+        verify(executor, times(1)).call(eq("unlock"), any(), any(), eq(true));
+        verify(speechSynthesizer).say(eq("The door is unlocked."), any(), any(), any(), any());
+        assertEquals(DialogProcessor.DialogState.WAITING_FOR_TRIGGER, processor.getState());
     }
 
     private HumanLanguageInterpreter askingInterpreter() throws InterpretationException {
