@@ -293,6 +293,18 @@ public class ToolLoopImplTest {
     }
 
     @Test
+    public void callCanBeConfirmedAfterALongQuestionInADialog() throws Exception {
+        model.reply(unlock("c1", Map.of("door", "front")));
+        run("unlock the front door");
+
+        clock.advance(Duration.ofSeconds(90));
+        model.reply(new ModelReply("The door is unlocked.", List.of(), null));
+        run("yes");
+
+        verify(executor).call(eq("unlock"), any(), any(), eq(true));
+    }
+
+    @Test
     public void confirmationExpires() throws Exception {
         model.reply(unlock("c1", Map.of("door", "front")));
         run("unlock the front door");

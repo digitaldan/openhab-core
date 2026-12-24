@@ -42,7 +42,7 @@ import org.osgi.service.component.annotations.Component;
 /**
  * The {@link ToolConfirmations} keep the tool calls that wait for the user to confirm them.
  * <p>
- * When a call must be confirmed, the user is asked and the call is kept for the conversation for one minute. It is
+ * When a call must be confirmed, the user is asked and the call is kept for the conversation for two minutes. It is
  * confirmed if the next request in that conversation comes from the same caller, directly follows the question and is
  * one of the words listed under {@code tool_confirm_yes} in {@code LanguageSupport}. Any other request of that caller
  * drops it. As a model and a sentence call tools with callers of different sources, each confirms only the calls it
@@ -54,7 +54,8 @@ import org.osgi.service.component.annotations.Component;
 @Component(service = ToolConfirmations.class)
 public class ToolConfirmations {
 
-    public static final Duration TIMEOUT = Duration.ofMinutes(1);
+    // a dialog may take 60 seconds to speak the question and then listens for 30 seconds
+    public static final Duration TIMEOUT = Duration.ofMinutes(2);
     private static final int MAX_PENDING_CALLS = 100;
 
     private static final String LANGUAGE_SUPPORT = "LanguageSupport";
