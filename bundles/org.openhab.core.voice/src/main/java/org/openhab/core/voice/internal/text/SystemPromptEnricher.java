@@ -61,39 +61,27 @@ public class SystemPromptEnricher {
     }
 
     /**
-     * The system prompt to pass to the LLM and the tools to offer with it.
-     *
-     * @param systemPrompt the enriched system prompt, or the original base system prompt if nothing was added
-     * @param tools the tools to offer
-     */
-    public record EnrichedPrompt(@Nullable String systemPrompt, Collection<Tool> tools) {
-    }
-
-    /**
-     * Enriches the base system prompt with additional context, e.g., accessible items and their semantics, and picks
-     * the LLM tools to go with it.
+     * Enriches the base system prompt with additional context, e.g., accessible items and their semantics.
      * <p>
      * If the prompt is limited to the semantic model and the find items tool is available, only the
      * locations, equipment and points get listed, and the LLM is told to search for anything else. Otherwise every
-     * accessible item is listed and the find items tool is left out.
+     * accessible item is listed.
      * <p>
      * If item context is added, the LLM is also told not to infer the response language from it and to fall back to the
      * language of the locale if the language of the user's request is unclear.
      *
      * @param baseSystemPrompt the base system prompt
-     * @param tools the requested tools
+     * @param tools the tools offered to the LLM
      * @param locale the locale to use
      * @param locationItem the name of the location item the request comes from, or {@code null} if unknown
-     * @return the enriched system prompt and the tools to offer with it
+     * @return the enriched system prompt, or the original base system prompt if nothing was added
      */
-    public EnrichedPrompt enrich(@Nullable String baseSystemPrompt, Collection<Tool> tools, @Nullable Locale locale,
+    public @Nullable String enrich(@Nullable String baseSystemPrompt, Collection<Tool> tools, @Nullable Locale locale,
             @Nullable String locationItem) {
         boolean semanticOnly = voiceServiceResolver.getConfiguration().isPromptLimitedToSemanticModel()
                 && tools.stream().anyMatch(SystemPromptEnricher::isFindItemsTool);
         List<Item> promptItems = itemRegistry.getItems().stream().filter(itemPermissionResolver::isAccessible)
                 .filter(item -> !semanticOnly || SemanticTags.getSemanticType(item) != null).toList();
-        Collection<Tool> offeredTools = semanticOnly ? tools
-                : tools.stream().filter(tool -> !isFindItemsTool(tool)).toList();
 
         String serializedItems = LLMItemSerializer.serialize(promptItems, metadataRegistry, locale);
         String itemsSection = serializedItems.isEmpty() ? "" : "Available items:\n" + serializedItems;
@@ -105,7 +93,7 @@ public class SystemPromptEnricher {
         }
         String locationSection = locationSection(locationItem);
         if (itemsSection.isEmpty() && locationSection == null) {
-            return new EnrichedPrompt(baseSystemPrompt, offeredTools);
+            return baseSystemPrompt;
         }
 
         List<String> sections = new ArrayList<>();
@@ -118,7 +106,7 @@ public class SystemPromptEnricher {
         if (!itemsSection.isEmpty()) {
             sections.add(itemsSection.trim() + "\n\n" + createLanguageGuidance(locale));
         }
-        return new EnrichedPrompt(String.join("\n\n", sections), offeredTools);
+        return String.join("\n\n", sections);
     }
 
     private @Nullable String locationSection(@Nullable String locationItem) {

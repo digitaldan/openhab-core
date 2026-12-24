@@ -112,8 +112,7 @@ public class DialogProcessorTest {
 
         SystemPromptEnricher systemPromptEnricher = mock(SystemPromptEnricher.class);
         when(systemPromptEnricher.enrich(any(), any(), any(), any()))
-                .thenAnswer(invocation -> new SystemPromptEnricher.EnrichedPrompt(invocation.getArgument(0),
-                        invocation.getArgument(1)));
+                .thenAnswer(invocation -> invocation.getArgument(0));
 
         interpretationService = new InterpretationService(localeProvider, systemPromptEnricher, toolRegistry, Map.of());
         when(eventListener.onAcquireGroup(any())).thenReturn(true);

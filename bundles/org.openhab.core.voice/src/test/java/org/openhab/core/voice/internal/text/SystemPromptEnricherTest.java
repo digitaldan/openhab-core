@@ -98,7 +98,7 @@ public class SystemPromptEnricherTest {
         when(itemRegistry.get("Kitchen")).thenReturn(kitchen);
         when(itemPermissionResolver.isAccessible(any())).thenReturn(true);
 
-        String result = enricher.enrich("Base prompt", List.of(), Locale.ENGLISH, "Kitchen").systemPrompt();
+        String result = enricher.enrich("Base prompt", List.of(), Locale.ENGLISH, "Kitchen");
 
         assertNotNull(result);
         assertTrue(result.startsWith("Base prompt\n\nThe request comes from the location \"Kitchen\" (item Kitchen)."
@@ -109,7 +109,7 @@ public class SystemPromptEnricherTest {
     public void enrichSystemPromptNamesALocationItemWithoutLabel() {
         when(itemRegistry.getItems()).thenReturn(List.of());
 
-        String result = enricher.enrich(null, List.of(), Locale.ENGLISH, "Garage").systemPrompt();
+        String result = enricher.enrich(null, List.of(), Locale.ENGLISH, "Garage");
 
         assertEquals("The request comes from the location item Garage.", result);
     }
@@ -121,7 +121,7 @@ public class SystemPromptEnricherTest {
         when(itemRegistry.getItems()).thenReturn(List.of());
         when(itemRegistry.get("Kitchen")).thenReturn(kitchen);
 
-        String result = enricher.enrich(null, List.of(), Locale.ENGLISH, "Kitchen").systemPrompt();
+        String result = enricher.enrich(null, List.of(), Locale.ENGLISH, "Kitchen");
 
         assertEquals("The request comes from the location item Kitchen.", result);
     }
@@ -130,7 +130,7 @@ public class SystemPromptEnricherTest {
     public void enrichSystemPromptWithNullBasePromptAndNoItemsReturnsNull() {
         when(itemRegistry.getItems()).thenReturn(List.of());
 
-        String result = enricher.enrich(null, List.of(), Locale.ENGLISH, null).systemPrompt();
+        String result = enricher.enrich(null, List.of(), Locale.ENGLISH, null);
 
         assertNull(result);
     }
@@ -139,7 +139,7 @@ public class SystemPromptEnricherTest {
     public void enrichSystemPromptWithEmptyBasePromptAndNoItemsReturnsEmpty() {
         when(itemRegistry.getItems()).thenReturn(List.of());
 
-        String result = enricher.enrich("", List.of(), Locale.ENGLISH, null).systemPrompt();
+        String result = enricher.enrich("", List.of(), Locale.ENGLISH, null);
 
         assertEquals("", result);
     }
@@ -148,7 +148,7 @@ public class SystemPromptEnricherTest {
     public void enrichSystemPromptWithBasePromptAndNoItemsReturnsBasePrompt() {
         when(itemRegistry.getItems()).thenReturn(List.of());
 
-        String result = enricher.enrich("You are an assistant.", List.of(), Locale.ENGLISH, null).systemPrompt();
+        String result = enricher.enrich("You are an assistant.", List.of(), Locale.ENGLISH, null);
 
         assertEquals("You are an assistant.", result);
     }
@@ -160,7 +160,7 @@ public class SystemPromptEnricherTest {
         when(itemRegistry.getItems()).thenReturn(List.of(item));
         when(itemPermissionResolver.isAccessible(item)).thenReturn(true);
 
-        String result = enricher.enrich(null, List.of(), Locale.ENGLISH, null).systemPrompt();
+        String result = enricher.enrich(null, List.of(), Locale.ENGLISH, null);
 
         assertNotNull(result);
         assertTrue(result.startsWith("Available items:\n"));
@@ -175,7 +175,7 @@ public class SystemPromptEnricherTest {
         when(itemRegistry.getItems()).thenReturn(List.of(item));
         when(itemPermissionResolver.isAccessible(item)).thenReturn(true);
 
-        String result = enricher.enrich("   ", List.of(), Locale.ENGLISH, null).systemPrompt();
+        String result = enricher.enrich("   ", List.of(), Locale.ENGLISH, null);
 
         assertNotNull(result);
         assertTrue(result.startsWith("Available items:\n"));
@@ -190,7 +190,7 @@ public class SystemPromptEnricherTest {
         when(itemRegistry.getItems()).thenReturn(List.of(item));
         when(itemPermissionResolver.isAccessible(item)).thenReturn(true);
 
-        String result = enricher.enrich("You are an assistant.", List.of(), Locale.ENGLISH, null).systemPrompt();
+        String result = enricher.enrich("You are an assistant.", List.of(), Locale.ENGLISH, null);
 
         assertNotNull(result);
         assertTrue(result.startsWith("You are an assistant.\n\nAvailable items:\n"));
@@ -221,7 +221,7 @@ public class SystemPromptEnricherTest {
         when(itemPermissionResolver.isAccessible(accessibleItem)).thenReturn(true);
         when(itemPermissionResolver.isAccessible(inaccessibleItem)).thenReturn(false);
 
-        String result = enricher.enrich("Base prompt", List.of(), Locale.ENGLISH, null).systemPrompt();
+        String result = enricher.enrich("Base prompt", List.of(), Locale.ENGLISH, null);
 
         assertNotNull(result);
         assertTrue(result.contains("AccessibleSwitch"));
@@ -234,7 +234,7 @@ public class SystemPromptEnricherTest {
         when(itemRegistry.getItems()).thenReturn(List.of(inaccessibleItem));
         when(itemPermissionResolver.isAccessible(inaccessibleItem)).thenReturn(false);
 
-        String result = enricher.enrich("Base prompt", List.of(), Locale.ENGLISH, null).systemPrompt();
+        String result = enricher.enrich("Base prompt", List.of(), Locale.ENGLISH, null);
 
         assertEquals("Base prompt", result);
     }
@@ -251,9 +251,8 @@ public class SystemPromptEnricherTest {
         hasLocation(light, kitchen);
         when(configuration.isPromptLimitedToSemanticModel()).thenReturn(true);
 
-        String result = enricher
-                .enrich("Base prompt", List.of(tool(SystemPromptEnricher.FIND_ITEMS_TOOL_UID)), Locale.ENGLISH, null)
-                .systemPrompt();
+        String result = enricher.enrich("Base prompt", List.of(tool(SystemPromptEnricher.FIND_ITEMS_TOOL_UID)),
+                Locale.ENGLISH, null);
 
         assertNotNull(result);
         assertTrue(result.contains("Kitchen :MockKitchen\n..Kitchen_Light Switch :MockLight"), result);
@@ -267,9 +266,8 @@ public class SystemPromptEnricherTest {
         when(itemPermissionResolver.isAccessible(any())).thenReturn(true);
         when(configuration.isPromptLimitedToSemanticModel()).thenReturn(true);
 
-        String result = enricher
-                .enrich("Base prompt", List.of(tool(SystemPromptEnricher.FIND_ITEMS_TOOL_UID)), Locale.ENGLISH, null)
-                .systemPrompt();
+        String result = enricher.enrich("Base prompt", List.of(tool(SystemPromptEnricher.FIND_ITEMS_TOOL_UID)),
+                Locale.ENGLISH, null);
 
         assertNotNull(result);
         assertTrue(result.startsWith("Base prompt\n\nOnly items in the semantic model are listed."));
@@ -286,35 +284,12 @@ public class SystemPromptEnricherTest {
         when(configuration.isPromptLimitedToSemanticModel()).thenReturn(true);
         Tool other = tool("other");
 
-        SystemPromptEnricher.EnrichedPrompt result = enricher.enrich("Base prompt", List.of(other), Locale.ENGLISH,
-                null);
+        String prompt = enricher.enrich("Base prompt", List.of(other), Locale.ENGLISH, null);
 
-        String prompt = result.systemPrompt();
         assertNotNull(prompt);
         assertTrue(prompt.contains("Kitchen_Light"));
         assertTrue(prompt.contains("Helper_Switch"));
         assertFalse(prompt.contains(SystemPromptEnricher.FIND_ITEMS_TOOL_UID));
-        assertEquals(List.of(other), result.tools());
-    }
-
-    @Test
-    public void enrichDropsFindItemsToolWhenAllItemsAreListed() {
-        when(itemRegistry.getItems()).thenReturn(List.of());
-        Tool findItems = tool(SystemPromptEnricher.FIND_ITEMS_TOOL_UID);
-        Tool other = tool("other");
-
-        assertEquals(List.of(other), enricher.enrich(null, List.of(findItems, other), Locale.ENGLISH, null).tools());
-    }
-
-    @Test
-    public void enrichKeepsFindItemsToolWhenLimitedToSemanticModel() {
-        when(itemRegistry.getItems()).thenReturn(List.of());
-        Tool findItems = tool(SystemPromptEnricher.FIND_ITEMS_TOOL_UID);
-        Tool other = tool("other");
-        when(configuration.isPromptLimitedToSemanticModel()).thenReturn(true);
-
-        assertEquals(List.of(findItems, other),
-                enricher.enrich(null, List.of(findItems, other), Locale.ENGLISH, null).tools());
     }
 
     private String enrichWithGermanItem(@Nullable Locale locale) {
@@ -323,7 +298,7 @@ public class SystemPromptEnricherTest {
         when(itemRegistry.getItems()).thenReturn(List.of(item));
         when(itemPermissionResolver.isAccessible(item)).thenReturn(true);
 
-        return Objects.requireNonNull(enricher.enrich("Base prompt", List.of(), locale, null).systemPrompt());
+        return Objects.requireNonNull(enricher.enrich("Base prompt", List.of(), locale, null));
     }
 
     private void hasLocation(Item item, Item location) {

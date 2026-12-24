@@ -34,9 +34,15 @@ import org.openhab.core.items.Metadata;
 import org.openhab.core.items.MetadataKey;
 import org.openhab.core.items.MetadataRegistry;
 import org.openhab.core.library.items.ContactItem;
+import org.openhab.core.library.items.DimmerItem;
+import org.openhab.core.library.items.NumberItem;
 import org.openhab.core.library.items.SwitchItem;
+import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.OpenClosedType;
+import org.openhab.core.library.types.PercentType;
+import org.openhab.core.library.types.QuantityType;
+import org.openhab.core.semantics.Equipment;
 import org.openhab.core.semantics.SemanticTags;
 import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolContext;
@@ -150,13 +156,108 @@ public class FindItemsToolTest {
         String result = tool.call(Map.of("query", "lamp", "limit", 2), CONTEXT);
 
         assertEquals(3, result.lines().count(), result);
-        assertTrue(result.endsWith("(2 more, refine the query to narrow down)"), result);
+        assertTrue(result.endsWith("(2 more, refine the search to narrow down)"), result);
     }
 
     @Test
     public void missingQueryThrows() {
         assertThrows(ToolException.class, () -> tool.call(Map.of(), CONTEXT));
         assertThrows(ToolException.class, () -> tool.call(Map.of("query", " ? "), CONTEXT));
+    }
+
+    @Test
+    public void synonymsAreSearched() throws ToolException {
+        add(new SwitchItem("Plug_3"), "Plug");
+        MetadataKey key = new MetadataKey("synonyms", "Plug_3");
+        when(metadataRegistry.get(key)).thenReturn(new Metadata(key, "coffee maker, espresso", null));
+
+        assertTrue(tool.call(Map.of("query", "Coffee"), CONTEXT).startsWith("- Plug_3 "));
+    }
+
+    @Test
+    public void typosAreTolerated() throws ToolException {
+        add(new SwitchItem("Item_1"), "Kitchen Fan");
+        add(new SwitchItem("Item_2"), "Bathroom Fan");
+
+        assertTrue(tool.call(Map.of("query", "kichen"), CONTEXT).startsWith("- Item_1 "));
+        assertTrue(tool.call(Map.of("query", "batrhoom"), CONTEXT).startsWith("- Item_2 "));
+    }
+
+    @Test
+    public void similarWordsAreNotReturnedWhenTheWordIsFound() throws ToolException {
+        add(new SwitchItem("Item_1"), "Light");
+        add(new SwitchItem("Item_2"), "Night Mode");
+
+        assertEquals("- Item_1 (Switch) \"Light\": NULL", tool.call(Map.of("query", "light"), CONTEXT));
+    }
+
+    @Test
+    public void stateFilterComparesOnOff() throws ToolException {
+        add(new DimmerItem("Dimmed"), "Dimmed").setState(new PercentType(40));
+        add(new DimmerItem("Dark"), "Dark").setState(PercentType.ZERO);
+        add(new SwitchItem("Lit"), "Lit").setState(OnOffType.ON);
+        add(new GroupItem("All", new SwitchItem("All")), "All").setState(OnOffType.ON);
+
+        assertEquals(List.of("Dimmed", "Lit"), find(Map.of("state", "on")));
+        assertEquals(List.of("Dark"), find(Map.of("state", "OFF")));
+        assertEquals(List.of("Dimmed"), find(Map.of("state", "40%")));
+        assertEquals(List.of("All"), find(Map.of("state", "ON", "type", "Group")));
+    }
+
+    @Test
+    public void stateFilterComparesNumbers() throws ToolException {
+        add(new NumberItem("Battery_1"), "Battery").setState(new DecimalType(15));
+        add(new NumberItem("Battery_2"), "Battery").setState(new QuantityType<>("80 %"));
+        add(new NumberItem("Battery_3"), "Battery");
+        add(new DimmerItem("Dimmer"), "Dimmer").setState(new PercentType(20));
+
+        assertEquals(List.of("Battery_1"), find(Map.of("state", "<20", "type", "Number")));
+        assertEquals(List.of("Battery_1", "Dimmer"), find(Map.of("state", "<= 20%")));
+        assertEquals(List.of("Battery_2"), find(Map.of("state", ">20.5")));
+        assertEquals(List.of("Battery_3"), find(Map.of("state", "NULL")));
+        assertThrows(ToolException.class, () -> tool.call(Map.of("state", "<20 °C"), CONTEXT));
+    }
+
+    @Test
+    public void tagFilterMatchesTheItemAndItsEquipment() throws ToolException {
+        SemanticTags.addTagSet("Test_Equipment", TestEquipment.class);
+        SemanticTags.addTagSet("Test_Window", TestWindow.class);
+        try {
+            add(new GroupItem("Office_Window"), "Window").addTag("Test_Window");
+            add(new ContactItem("Office_Contact"), "Contact").setState(OpenClosedType.OPEN);
+            stubSemanticParent("Office_Contact", SemanticTags.REL_IS_POINT_OF, "Office_Window");
+            add(new ContactItem("Door_Contact"), "Contact").setState(OpenClosedType.OPEN);
+            add(new SwitchItem("Tagged"), "Tagged").addTag("Custom");
+
+            assertEquals(List.of("Office_Contact"), find(Map.of("tag", "test_Window", "state", "OPEN")));
+            assertEquals(List.of("Office_Contact", "Office_Window"), find(Map.of("tag", "Test_Equipment")));
+            assertEquals(List.of("Tagged"), find(Map.of("tag", "custom")));
+        } finally {
+            SemanticTags.removeTagSet("Test_Equipment", TestEquipment.class);
+            SemanticTags.removeTagSet("Test_Window", TestWindow.class);
+        }
+    }
+
+    @Test
+    public void locationFilterMatchesNameOrLabelOfParents() throws ToolException {
+        add(new GroupItem("gFirstFloor"), "First Floor");
+        add(new GroupItem("gKitchen"), "Kitchen", "gFirstFloor");
+        add(new SwitchItem("Kitchen_Fan"), "Fan", "gKitchen");
+        add(new SwitchItem("Office_Fan"), "Fan");
+
+        assertEquals(List.of("Kitchen_Fan"), find(Map.of("location", "kitchen", "query", "fan")));
+        assertEquals(List.of("Kitchen_Fan", "gKitchen"), find(Map.of("location", "gFirstFloor")));
+        assertEquals("No Items found with the given filters.", tool.call(Map.of("location", "Attic"), CONTEXT));
+    }
+
+    private List<String> find(Map<String, Object> params) throws ToolException {
+        return tool.call(params, CONTEXT).lines().map(line -> line.split(" ")[1]).toList();
+    }
+
+    private interface TestEquipment extends Equipment {
+    }
+
+    private interface TestWindow extends TestEquipment {
     }
 
     private <T extends GenericItem> T add(T item, String label, String... groups) {

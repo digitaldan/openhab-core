@@ -69,8 +69,7 @@ public class InterpretationServiceTest {
 
         systemPromptEnricher = mock(SystemPromptEnricher.class);
         when(systemPromptEnricher.enrich(any(), any(), any(), any()))
-                .thenAnswer(invocation -> new SystemPromptEnricher.EnrichedPrompt(invocation.getArgument(0),
-                        invocation.getArgument(1)));
+                .thenAnswer(invocation -> invocation.getArgument(0));
 
         service = new InterpretationService(localeProvider, systemPromptEnricher, toolRegistry, Map.of());
 
@@ -247,7 +246,7 @@ public class InterpretationServiceTest {
     @Test
     public void interpretEnrichesSystemPromptAndPassesToContext() throws Exception {
         when(systemPromptEnricher.enrich(eq("base prompt"), any(), eq(Locale.ENGLISH), any()))
-                .thenReturn(new SystemPromptEnricher.EnrichedPrompt("enriched prompt", List.of()));
+                .thenReturn("enriched prompt");
         when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class)))
                 .thenReturn(InterpreterReply.answer("success answer"));
 

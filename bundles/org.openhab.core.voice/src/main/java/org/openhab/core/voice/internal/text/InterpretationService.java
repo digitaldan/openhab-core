@@ -19,6 +19,7 @@ import java.util.Map;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.i18n.LocaleProvider;
+import org.openhab.core.tool.Tool;
 import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolRegistry;
 import org.openhab.core.voice.internal.ToolSelection;
@@ -121,11 +122,11 @@ public class InterpretationService {
         }
 
         Locale nullSafeLocale = locale != null ? locale : localeProvider.getLocale();
-        SystemPromptEnricher.EnrichedPrompt enriched = systemPromptEnricher.enrich(baseSystemPrompt,
-                toolSelection.select(toolUids, caller), nullSafeLocale, locationItem);
+        List<Tool> tools = toolSelection.select(toolUids, caller);
+        String systemPrompt = systemPromptEnricher.enrich(baseSystemPrompt, tools, nullSafeLocale, locationItem);
 
-        InterpreterContext context = new InterpreterContext(conversation, enriched.tools(), locationItem,
-                enriched.systemPrompt(), caller, canReply);
+        InterpreterContext context = new InterpreterContext(conversation, tools, locationItem, systemPrompt, caller,
+                canReply);
         InterpretationException exception = null;
 
         for (var interpreter : interpreters) {
