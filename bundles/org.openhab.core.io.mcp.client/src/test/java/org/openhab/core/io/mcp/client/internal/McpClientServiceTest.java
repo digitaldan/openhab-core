@@ -315,6 +315,31 @@ public class McpClientServiceTest extends JavaTest {
     }
 
     @Test
+    public void keepsTheSecretsOnlyForTheSameOriginAndClient() {
+        put("search", new ServerUpdate("https://a.example.com/mcp", false, false, false, "id", "token", "secret"));
+
+        put("search", update("HTTPS://A.example.com:443/other", "id", null, null));
+        assertEquals("token", info("search").config().token());
+        assertEquals("secret", info("search").config().clientSecret());
+
+        put("search", update("https://a.example.com/other", "id2", null, null));
+        assertEquals("token", info("search").config().token());
+        assertNull(info("search").config().clientSecret());
+
+        for (String url : List.of("https://b.example.com/mcp", "http://a.example.com/mcp",
+                "https://a.example.com:8443/mcp")) {
+            put("search", new ServerUpdate("https://a.example.com/mcp", false, false, false, "id", "token", "secret"));
+            put("search", update(url, "id", null, null));
+            assertNull(info("search").config().token());
+            assertNull(info("search").config().clientSecret());
+        }
+
+        put("search", update("https://c.example.com/mcp", "id3", "token2", "secret2"));
+        assertEquals("token2", info("search").config().token());
+        assertEquals("secret2", info("search").config().clientSecret());
+    }
+
+    @Test
     public void sendsEachTokenOnlyToItsServer() {
         put("a", new ServerUpdate(url("a"), true, false, false, null, "first", null));
         put("b", new ServerUpdate(url("b"), true, false, false, null, "second", null));
@@ -659,6 +684,11 @@ public class McpClientServiceTest extends JavaTest {
 
     private static ServerUpdate update(String url, boolean enabled) {
         return new ServerUpdate(url, enabled, false, false, null, null, null);
+    }
+
+    private static ServerUpdate update(String url, String clientId, @Nullable String token,
+            @Nullable String clientSecret) {
+        return new ServerUpdate(url, false, false, false, clientId, token, clientSecret);
     }
 
     private ServerInfo info(String id) {

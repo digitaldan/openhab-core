@@ -16,7 +16,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
  * The {@link McpServerUpdateDTO} holds the settings of an MCP server to add or change. For the token and the client
- * secret, {@code null} keeps the stored value and an empty string removes it.
+ * secret, an empty string removes the stored value. {@code null} keeps it, unless the scheme, host or port of the URL
+ * changes or, for the client secret, the client id.
  *
  * @author Dan Cunningham - Initial contribution
  */
@@ -27,8 +28,8 @@ public class McpServerUpdateDTO {
     public boolean adminOnly;
     public boolean alwaysConfirm;
     public String clientId;
-    @Schema(description = "null keeps the stored token, an empty string removes it")
+    @Schema(description = "null keeps the stored token unless the scheme, host or port of the URL changes, an empty string removes it")
     public String token;
-    @Schema(description = "null keeps the stored client secret, an empty string removes it")
+    @Schema(description = "null keeps the stored client secret unless the scheme, host or port of the URL or the client id changes, an empty string removes it")
     public String clientSecret;
 }

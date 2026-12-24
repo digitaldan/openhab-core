@@ -87,8 +87,10 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
      * @param adminOnly whether only administrators may use its tools
      * @param alwaysConfirm whether every call of its tools must be confirmed
      * @param clientId the OAuth client id, or {@code null} to find one
-     * @param token the access token: {@code null} keeps the stored one, an empty string removes it
-     * @param clientSecret the OAuth client secret: {@code null} keeps the stored one, an empty string removes it
+     * @param token the access token: {@code null} keeps the stored one unless the scheme, host or port of the URL
+     *            changes, an empty string removes it
+     * @param clientSecret the OAuth client secret: {@code null} keeps the stored one unless the scheme, host or port
+     *            of the URL or the client id changes, an empty string removes it
      */
     public record ServerUpdate(String url, boolean enabled, boolean adminOnly, boolean alwaysConfirm,
             @Nullable String clientId, @Nullable String token, @Nullable String clientSecret) {
@@ -197,7 +199,8 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
 
     /**
      * Adds or changes a server and connects to it if it is enabled. Changing the URL or the client id removes the
-     * OAuth tokens of the server.
+     * OAuth tokens of the server. The stored access token and client secret are only sent to the scheme, host and port
+     * they were entered for, and the client secret only with its client id.
      *
      * @param id the server id
      * @param update the server settings
@@ -211,9 +214,15 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
         }
         URI url = parseUrl(update.url());
         McpServerConfig old = servers.get(id);
+        String clientId = blankToNull(update.clientId());
+        boolean sameOrigin = old != null && origin(old.url()).equals(origin(url));
+        String oldToken = old != null && sameOrigin ? old.token() : null;
+        String oldClientSecret = old != null && sameOrigin && Objects.equals(old.clientId(), clientId)
+                ? old.clientSecret()
+                : null;
         McpServerConfig config = new McpServerConfig(id, url, update.enabled(), update.adminOnly(),
-                update.alwaysConfirm(), secret(update.token(), old == null ? null : old.token()),
-                blankToNull(update.clientId()), secret(update.clientSecret(), old == null ? null : old.clientSecret()));
+                update.alwaysConfirm(), secret(update.token(), oldToken), clientId,
+                secret(update.clientSecret(), oldClientSecret));
         if (old != null && (!old.url().equals(config.url()) || !Objects.equals(old.clientId(), config.clientId()))) {
             // Closed before the tokens are removed, as closing still uses them.
             stop(id);
@@ -422,6 +431,12 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
             // reported below
         }
         throw new IllegalArgumentException("The URL must be an http or https URL.");
+    }
+
+    private static String origin(URI url) {
+        String scheme = url.getScheme().toLowerCase(Locale.ROOT);
+        int port = url.getPort() != -1 ? url.getPort() : "https".equals(scheme) ? 443 : 80;
+        return scheme + "://" + url.getHost().toLowerCase(Locale.ROOT) + ":" + port;
     }
 
     private static @Nullable String secret(@Nullable String update, @Nullable String old) {
