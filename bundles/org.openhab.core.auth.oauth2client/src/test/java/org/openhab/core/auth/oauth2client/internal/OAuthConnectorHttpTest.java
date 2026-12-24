@@ -104,6 +104,25 @@ class OAuthConnectorHttpTest {
     }
 
     @Test
+    void treatsNullInAnErrorAsAbsent() {
+        status = 400;
+        body = "{\"error\":\"invalid_grant\",\"error_description\":null,\"error_uri\":null,\"state\":null}";
+
+        OAuthResponseException exception = assertThrows(OAuthResponseException.class,
+                () -> connector.grantTypeRefreshToken(tokenUrl, "refresh", "client", null, null, false));
+
+        assertEquals("invalid_grant", exception.getError());
+        assertEquals("", exception.getErrorDescription());
+        assertEquals("", exception.getErrorUri());
+        assertEquals("", exception.getState());
+
+        body = "{\"error\":null}";
+        exception = assertThrows(OAuthResponseException.class,
+                () -> connector.grantTypeRefreshToken(tokenUrl, "refresh", "client", null, null, false));
+        assertEquals("", exception.getError());
+    }
+
+    @Test
     void readsTheTokens() throws Exception {
         body = "{\"access_token\":\"token\",\"token_type\":\"Bearer\",\"expires_in\":60,\"refresh_token\":\"refresh\"}";
 

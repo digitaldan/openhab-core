@@ -117,19 +117,19 @@ public class OAuthConnector {
                             JsonObject jsonObject = json.getAsJsonObject();
                             JsonElement jsonElement;
                             jsonElement = jsonObject.get("error");
-                            if (jsonElement != null) {
+                            if (jsonElement != null && jsonElement.isJsonPrimitive()) {
                                 result.setError(jsonElement.getAsString());
                             }
                             jsonElement = jsonObject.get("error_description");
-                            if (jsonElement != null) {
+                            if (jsonElement != null && jsonElement.isJsonPrimitive()) {
                                 result.setErrorDescription(jsonElement.getAsString());
                             }
                             jsonElement = jsonObject.get("error_uri");
-                            if (jsonElement != null) {
+                            if (jsonElement != null && jsonElement.isJsonPrimitive()) {
                                 result.setErrorUri(jsonElement.getAsString());
                             }
                             jsonElement = jsonObject.get("state");
-                            if (jsonElement != null) {
+                            if (jsonElement != null && jsonElement.isJsonPrimitive()) {
                                 result.setState(jsonElement.getAsString());
                             }
                             return result;
