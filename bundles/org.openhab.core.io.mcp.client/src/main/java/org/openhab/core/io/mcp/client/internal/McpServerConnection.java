@@ -114,6 +114,7 @@ class McpServerConnection {
     static final int MAX_TOOL_PAGES = 10;
 
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
+    private static final Duration CLOSE_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration INITIALIZATION_TIMEOUT = Duration.ofSeconds(20);
     private static final Duration MAX_RETRY_DELAY = Duration.ofMinutes(5);
     private static final int MAX_RESPONSE_SIZE = 2 * 1024 * 1024;
@@ -627,6 +628,12 @@ class McpServerConnection {
         }
         transport.authorizationErrorHandler(McpHttpClientTransportAuthorizationErrorHandler
                 .fromSync((request, response, context) -> authorizationError(response)));
+        // The streams stay open until the request that ends the session has been answered or has failed.
+        transport.addHttpRequestCustomizer((request, method, uri, body, context) -> {
+            if ("DELETE".equals(method)) {
+                request.timeout(CLOSE_TIMEOUT);
+            }
+        });
         return McpClient.sync(new ToolsChangedTransport(transport.build(), this::toolsChanged)).clientInfo(CLIENT_INFO)
                 .initializationTimeout(INITIALIZATION_TIMEOUT).requestTimeout(REQUEST_TIMEOUT)
                 .jsonSchemaValidator(SCHEMA_VALIDATOR).build();

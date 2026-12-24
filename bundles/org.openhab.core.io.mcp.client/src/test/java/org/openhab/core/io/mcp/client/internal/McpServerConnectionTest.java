@@ -291,6 +291,19 @@ public class McpServerConnectionTest extends JavaTest {
     }
 
     @Test
+    public void closesTheStreamWhenTheServerDoesNotEndTheSession() throws Exception {
+        server.enableStream();
+        server.ignoreDelete();
+        McpServerConnection connection = connect();
+        runNext();
+        assertTrue(server.awaitStreamOpened());
+
+        connection.dispose();
+
+        assertTrue(server.awaitStreamClosed());
+    }
+
+    @Test
     public void disposeStopsAllWork() {
         McpServerConnection connection = connect();
         runNext();
