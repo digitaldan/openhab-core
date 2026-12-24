@@ -23,6 +23,9 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -122,6 +125,153 @@ public class GeminiInterpreterIdUpgraderTest {
         assertTrue(upgrader.execute(userdata, conf));
 
         assertEquals(voiceConfig, read(userdata.resolve("config/org/openhab/voice.config")));
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "(,)", "[,'  ]'" })
+    public void upgradesAListWrittenByFelix(String open, String close) throws IOException {
+        managedThings("gemini:account:home");
+        Path file = userdata.resolve("config/org/openhab/voice.config");
+        String content = "defaultHLI=" + open + " \\\r\n  \"gemini\", \\\r\n  \"rulehli\", \\\r\n" + close
+                + "\r\ndefaultTTS=\"gemini\"\r\nother=( \\\r\n  \"gemini\", \\\r\n)\r\n";
+        write(file, content);
+
+        assertTrue(upgrader.execute(userdata, conf));
+        assertTrue(upgrader.execute(userdata, conf));
+
+        assertEquals(content.replaceFirst("gemini", "gemini:home"), read(file));
+    }
+
+    @Test
+    public void upgradesAStringWithEscapedSpacesWrittenByFelix() throws IOException {
+        managedThings("gemini:account:home");
+        Path file = userdata.resolve("config/org/openhab/voice.config");
+        write(file, "defaultHLI=\"rulehli,\\ gemini\"\r\n");
+
+        assertTrue(upgrader.execute(userdata, conf));
+
+        assertEquals("defaultHLI=\"rulehli,\\ gemini:home\"\r\n", read(file));
+    }
+
+    @Test
+    public void upgradesAPropertiesValueOverSeveralLines() throws IOException {
+        managedThings("gemini:account:home");
+        Path file = userdata.resolve("etc/org.openhab.voice.cfg");
+        write(file, "defaultHLI = rulehli,\\\n  gemini\ndefaultTTS = gemini\n");
+
+        assertTrue(upgrader.execute(userdata, conf));
+
+        assertEquals("defaultHLI = rulehli,\\\n  gemini:home\ndefaultTTS = gemini\n", read(file));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = { //
+            "voice.cfg             | defaultHLI=gemini", //
+            "org.openhab.voice.cfg | defaultHLI = [rulehli, gemini]", //
+            "runtime.cfg           | voice:defaultHLI=gemini", //
+            "runtime.cfg           | org.openhab.voice : defaultHLI = gemini", //
+            "runtime.cfg           | voice:defaultSTT=whisper\\ndefaultHLI=gemini", //
+            "ai.cfg                | pid:org.openhab.voice\\ndefaultHLI=gemini", //
+            "ai.cfg                | pid: org.openhab.voice\\nvoice:defaultHLI=gemini" })
+    public void upgradesAServiceConfiguration(String fileName, String lines) throws IOException {
+        managedThings("gemini:account:home");
+        Path file = conf.resolve("services").resolve(fileName);
+        String content = "%s\r\n# defaultHLI=gemini\r\n\r\ndefaultTTS=gemini".formatted(lines.replace("\\n", "\r\n"));
+        write(file, content);
+
+        assertTrue(upgrader.execute(userdata, conf));
+        assertTrue(upgrader.execute(userdata, conf));
+
+        assertEquals(content.replaceFirst("gemini", "gemini:home"), read(file));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = { //
+            "runtime.cfg     | defaultHLI=gemini", //
+            "voice.cfg       | audio:defaultSink=x\\ndefaultHLI=gemini", //
+            "voice.cfg       | pid:org.openhab.other\\ndefaultHLI=gemini", //
+            "ai.cfg          | pid:org.openhab.voice#kitchen\\ndefaultHLI=gemini", //
+            "ai.cfg          | pid:org.openhab.voice\\ndefaultHLI=gemini\\naudio:defaultSink=x", //
+            "voice.txt       | defaultHLI=gemini", //
+            "old/voice.cfg   | defaultHLI=gemini" })
+    public void leavesOtherServiceConfigurationsAlone(String fileName, String lines) throws IOException {
+        managedThings("gemini:account:home");
+        Path file = conf.resolve("services").resolve(fileName);
+        String content = lines.replace("\\n", "\n");
+        write(file, content);
+
+        assertTrue(upgrader.execute(userdata, conf));
+
+        assertEquals(content, read(file));
+    }
+
+    @Test
+    public void ignoresCommentsInThingsFiles() throws IOException {
+        write(conf.resolve("things/ai.things"), """
+                // Thing gemini:account:old1 "Old"
+                /* Thing gemini:account:old2
+                   Thing gemini:account:old3 "It's old" */
+                Thing http:url:x "Not /* a comment" [ baseURL="http://x", quote="\\"//" ] Thing gemini:account:home
+                Thing http:url:y 'gemini:account:label // */' // gemini:account:old4
+                """);
+
+        assertTrue(upgrader.execute(userdata, conf));
+
+        assertEquals("defaultHLI = gemini:home\ndefaultSTT = whisper\n",
+                read(userdata.resolve("etc/org.openhab.voice.cfg")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "gemini:account:home:", "\"gemini:account:home\":", "'gemini:account:home':",
+            "{ \"a #1\": {}, 'b #2': {}, gemini:account:home: {} }", "gemini:account:home: # gemini:account:old3" })
+    public void ignoresCommentsInYamlFiles(String thing) throws IOException {
+        write(conf.resolve("yaml/things.yaml"), """
+                # gemini:account:old1:
+                things:
+                  http:url:x:
+                    label: Dan's thing # gemini:account:old2: isn't used
+                  %s
+                """.formatted(thing));
+
+        assertTrue(upgrader.execute(userdata, conf));
+
+        assertEquals("defaultHLI = gemini:home\ndefaultSTT = whisper\n",
+                read(userdata.resolve("etc/org.openhab.voice.cfg")));
+    }
+
+    @Test
+    public void readsAndKeepsFilesThatAreNotUtf8() throws IOException {
+        Path things = conf.resolve("things/ai.things");
+        Files.createDirectories(things.getParent());
+        Files.writeString(things, "Thing gemini:account:home \"K\u00fcche\"\n", StandardCharsets.ISO_8859_1);
+        Path voice = conf.resolve("services/voice.cfg");
+        Files.writeString(voice, "# K\u00fcche\ndefaultHLI=gemini\n", StandardCharsets.ISO_8859_1);
+
+        assertTrue(upgrader.execute(userdata, conf));
+
+        assertEquals("# K\u00fcche\ndefaultHLI=gemini:home\n", Files.readString(voice, StandardCharsets.ISO_8859_1));
+    }
+
+    @Test
+    public void keepsUtf8Text() throws IOException {
+        managedThings("gemini:account:home");
+        Path voice = conf.resolve("services/voice.cfg");
+        write(voice, "# \u00c5\u2028 \u6771\ndefaultHLI=gemini\n");
+
+        assertTrue(upgrader.execute(userdata, conf));
+
+        assertEquals("# \u00c5\u2028 \u6771\ndefaultHLI=gemini:home\n", read(voice));
+    }
+
+    @Test
+    public void upgradesTheOtherFilesWhenOneIsBroken() throws IOException {
+        managedThings("gemini:account:home");
+        write(userdata.resolve("jsondb/org.openhab.core.voice.dialog.DialogRegistration.json"), "{ broken");
+
+        assertFalse(upgrader.execute(userdata, conf));
+
+        assertEquals("defaultHLI = gemini:home\ndefaultSTT = whisper\n",
+                read(userdata.resolve("etc/org.openhab.voice.cfg")));
     }
 
     @Test
