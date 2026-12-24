@@ -17,6 +17,7 @@ import static org.hamcrest.Matchers.*;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import java.time.Duration;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -157,6 +158,22 @@ public class ToolSchemasTest {
 
         assertThat(inputs.stream().map(ToolInput::name).toList(), containsInAnyOrder("a", "b"));
         assertThat(count(inputs), is(both(greaterThan(900)).and(lessThanOrEqualTo(1000))));
+    }
+
+    @Test
+    public void fromJsonSchemaLimitsTheNumberOfOptions() {
+        Map<String, Object> properties = new HashMap<>();
+        for (int i = 0; i < 100; i++) {
+            properties.put("p" + i, Map.of("$ref", "#/$defs/Choice"));
+        }
+        Map<String, Object> schema = Map.of("type", "object", "$defs",
+                Map.of("Choice", Map.of("type", "string", "enum", Collections.nCopies(1000, "a"))), "properties",
+                properties);
+
+        List<ToolInput> inputs = ToolSchemas.fromJsonSchema(schema);
+
+        assertThat(inputs, hasSize(100));
+        assertThat(inputs.stream().mapToInt(input -> input.options().size()).sum(), is(10_000));
     }
 
     private static int count(List<ToolInput> inputs) {

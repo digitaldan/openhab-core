@@ -35,6 +35,7 @@ public final class ToolSchemas {
 
     private static final int MAX_DEPTH = 10;
     private static final int MAX_INPUTS = 1000;
+    private static final int MAX_OPTIONS = 10_000;
 
     private ToolSchemas() {
     }
@@ -94,6 +95,7 @@ public final class ToolSchemas {
      * <p>
      * A reference inside the schema it refers to becomes an object without fields. So do nested objects once the
      * schema has about {@value #MAX_INPUTS} inputs; any further properties of the schema itself are left out.
+     * Allowed values are left out once the schema has {@value #MAX_OPTIONS} of them.
      *
      * @param schema a schema of type {@code object}
      * @return one input per property, in property order
@@ -157,7 +159,8 @@ public final class ToolSchemas {
             }
             default -> {
                 List<String> options = new ArrayList<>();
-                if (schema.get("enum") instanceof List<?> values) {
+                if (schema.get("enum") instanceof List<?> values && values.size() <= expansion.remainingOptions) {
+                    expansion.remainingOptions -= values.size();
                     values.stream().filter(v -> v != null).map(String::valueOf).forEach(options::add);
                 }
                 yield ToolInput.choice(name, description, options, required);
@@ -281,6 +284,7 @@ public final class ToolSchemas {
         // The references that lead to the current position
         final Set<String> references = new HashSet<>();
         int remaining = MAX_INPUTS;
+        int remainingOptions = MAX_OPTIONS;
 
         Expansion(Map<?, ?> root) {
             this.root = root;
