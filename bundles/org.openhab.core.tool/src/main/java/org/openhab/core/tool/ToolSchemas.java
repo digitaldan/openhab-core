@@ -13,10 +13,12 @@
 package org.openhab.core.tool;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -32,6 +34,7 @@ import org.eclipse.jdt.annotation.Nullable;
 public final class ToolSchemas {
 
     private static final int MAX_DEPTH = 10;
+    private static final int MAX_INPUTS = 1000;
 
     private ToolSchemas() {
     }
@@ -88,30 +91,49 @@ public final class ToolSchemas {
      * the first type other than {@code null} is used. An object without properties becomes an
      * {@link ToolInputType#OBJECT} input without fields, which accepts any keys. Other schemas without a matching
      * {@link ToolInputType} are converted to {@link ToolInputType#STRING} inputs.
+     * <p>
+     * A reference inside the schema it refers to becomes an object without fields. So do nested objects once the
+     * schema has about {@value #MAX_INPUTS} inputs; any further properties of the schema itself are left out.
      *
      * @param schema a schema of type {@code object}
      * @return one input per property, in property order
      */
     public static List<ToolInput> fromJsonSchema(Map<String, Object> schema) {
-        return fields(resolve(schema, schema), schema, 0);
+        Expansion expansion = new Expansion(schema);
+        return fields(resolve(schema, expansion), expansion, 0);
     }
 
-    private static List<ToolInput> fields(Map<?, ?> schema, Map<?, ?> root, int depth) {
+    private static List<ToolInput> fields(Map<?, ?> schema, Expansion expansion, int depth) {
         List<ToolInput> inputs = new ArrayList<>();
         List<?> required = schema.get("required") instanceof List<?> list ? list : List.of();
         if (schema.get("properties") instanceof Map<?, ?> properties) {
+            // Counted before going deeper, so that one nested object cannot use up the inputs of its siblings
+            int count = Math.min(properties.size(), expansion.remaining);
+            expansion.remaining -= count;
             for (Map.Entry<?, ?> property : properties.entrySet()) {
+                if (inputs.size() == count) {
+                    break;
+                }
                 String name = String.valueOf(property.getKey());
                 Map<?, ?> propertySchema = property.getValue() instanceof Map<?, ?> map ? map : Map.of();
-                inputs.add(fromJsonSchema(name, propertySchema, required.contains(name), root, depth + 1));
+                inputs.add(fromJsonSchema(name, propertySchema, required.contains(name), expansion, depth + 1));
             }
         }
         return inputs;
     }
 
-    private static ToolInput fromJsonSchema(String name, Map<?, ?> declared, boolean required, Map<?, ?> root,
+    private static ToolInput fromJsonSchema(String name, Map<?, ?> declared, boolean required, Expansion expansion,
             int depth) {
-        Map<?, ?> schema = resolve(declared, root);
+        Set<String> outerReferences = Set.copyOf(expansion.references);
+        try {
+            return expand(name, declared, required, expansion, depth);
+        } finally {
+            expansion.references.retainAll(outerReferences);
+        }
+    }
+
+    private static ToolInput expand(String name, Map<?, ?> declared, boolean required, Expansion expansion, int depth) {
+        Map<?, ?> schema = resolve(declared, expansion);
         String description = description(declared);
         if (description.isEmpty()) {
             description = description(schema);
@@ -122,10 +144,17 @@ public final class ToolSchemas {
             case "integer" -> new ToolInput(name, ToolInputType.INTEGER, description, required);
             case "array" -> {
                 Map<?, ?> items = schema.get("items") instanceof Map<?, ?> map && depth < MAX_DEPTH ? map : Map.of();
-                yield ToolInput.list(name, description, fromJsonSchema("item", items, true, root, depth + 1), required);
+                expansion.remaining--;
+                yield ToolInput.list(name, description, fromJsonSchema("item", items, true, expansion, depth + 1),
+                        required);
             }
-            case "object" -> ToolInput.object(name, description,
-                    depth < MAX_DEPTH ? fields(schema, root, depth) : List.of(), required);
+            case "object" -> {
+                // An object with only some of its fields would not accept the others, so it gets all or none
+                boolean expandFields = depth < MAX_DEPTH && (!(schema.get("properties") instanceof Map<?, ?> properties)
+                        || properties.size() <= expansion.remaining);
+                yield ToolInput.object(name, description, expandFields ? fields(schema, expansion, depth) : List.of(),
+                        required);
+            }
             default -> {
                 List<String> options = new ArrayList<>();
                 if (schema.get("enum") instanceof List<?> values) {
@@ -142,15 +171,19 @@ public final class ToolSchemas {
     }
 
     /**
-     * Follows local references and unwraps an {@code anyOf} or {@code oneOf} that only adds {@code null}.
+     * Follows local references and unwraps an {@code anyOf} or {@code oneOf} that only adds {@code null}. A reference
+     * that is already being expanded becomes an object without properties.
      */
-    private static Map<?, ?> resolve(Map<?, ?> schema, Map<?, ?> root) {
+    private static Map<?, ?> resolve(Map<?, ?> schema, Expansion expansion) {
         Map<?, ?> current = schema;
         // Bounded, so that references that point at each other cannot loop forever
         for (int i = 0; i < MAX_DEPTH; i++) {
             Map<?, ?> next;
             if (current.get("$ref") instanceof String ref) {
-                next = Objects.requireNonNullElse(lookup(ref, root), Map.of());
+                if (!expansion.references.add(ref)) {
+                    return Map.of("type", "object");
+                }
+                next = Objects.requireNonNullElse(lookup(ref, expansion.root), Map.of());
             } else {
                 next = nonNullBranch(current);
                 if (next == null) {
@@ -238,5 +271,20 @@ public final class ToolSchemas {
             case OBJECT -> "object";
             case STRING -> "string";
         };
+    }
+
+    /**
+     * The state of converting one schema.
+     */
+    private static class Expansion {
+        final Map<?, ?> root;
+        // The references that lead to the current position
+        final Set<String> references = new HashSet<>();
+        int remaining = MAX_INPUTS;
+
+        Expansion(Map<?, ?> root) {
+            this.root = root;
+            references.add("#");
+        }
     }
 }

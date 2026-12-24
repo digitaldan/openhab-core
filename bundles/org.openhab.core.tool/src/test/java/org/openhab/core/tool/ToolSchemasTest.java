@@ -14,7 +14,10 @@ package org.openhab.core.tool;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.*;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
+import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -110,6 +113,54 @@ public class ToolSchemasTest {
         List<ToolInput> inputs = ToolSchemas.fromJsonSchema(schema);
 
         assertThat(inputs.stream().map(ToolInput::name).toList(), containsInAnyOrder("node", "loop"));
+    }
+
+    @Test
+    public void fromJsonSchemaExpandsAReferenceToItselfOnlyOnce() {
+        Map<String, Object> children = new HashMap<>();
+        for (int i = 0; i < 10; i++) {
+            children.put("child" + i, Map.of("$ref", "#/$defs/Node"));
+        }
+        children.put("list", Map.of("type", "array", "items", Map.of("$ref", "#/$defs/Node")));
+        Map<String, Object> schema = Map.of("type", "object", "$defs",
+                Map.of("Node", Map.of("type", "object", "properties", children)), "properties",
+                Map.of("first", Map.of("$ref", "#/$defs/Node"), "second", Map.of("$ref", "#/$defs/Node")));
+
+        List<ToolInput> inputs = assertTimeoutPreemptively(Duration.ofSeconds(30),
+                () -> ToolSchemas.fromJsonSchema(schema));
+
+        assertThat(inputs, hasSize(2));
+        for (ToolInput input : inputs) {
+            assertThat(input.fields(), hasSize(11));
+            assertThat(input.fields(), hasItems(ToolInput.object("child0", "", List.of(), false),
+                    ToolInput.list("list", "", ToolInput.object("item", "", List.of(), true), false)));
+        }
+    }
+
+    @Test
+    public void fromJsonSchemaLimitsTheNumberOfInputs() {
+        // Ten levels that each refer to the next one ten times
+        Map<String, Object> definitions = new HashMap<>();
+        for (int level = 0; level < 10; level++) {
+            Map<String, Object> properties = new HashMap<>();
+            for (int i = 0; i < 10; i++) {
+                properties.put("p" + i, Map.of("$ref", "#/$defs/L" + (level + 1)));
+            }
+            definitions.put("L" + level, Map.of("type", "object", "properties", properties));
+        }
+        definitions.put("L10", Map.of("type", "string"));
+        Map<String, Object> schema = Map.of("type", "object", "$defs", definitions, "properties",
+                Map.of("a", Map.of("$ref", "#/$defs/L0"), "b", Map.of("type", "integer")));
+
+        List<ToolInput> inputs = assertTimeoutPreemptively(Duration.ofSeconds(30),
+                () -> ToolSchemas.fromJsonSchema(schema));
+
+        assertThat(inputs.stream().map(ToolInput::name).toList(), containsInAnyOrder("a", "b"));
+        assertThat(count(inputs), is(both(greaterThan(900)).and(lessThanOrEqualTo(1000))));
+    }
+
+    private static int count(List<ToolInput> inputs) {
+        return inputs.stream().mapToInt(input -> 1 + count(input.fields())).sum();
     }
 
     @Test
