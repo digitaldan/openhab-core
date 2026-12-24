@@ -32,7 +32,9 @@ import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.tool.ToolException;
 import org.openhab.core.tool.UnrecoverableToolException;
 import org.openhab.core.transform.util.ItemDisplayStateUtil;
+import org.openhab.core.types.Command;
 import org.openhab.core.types.State;
+import org.openhab.core.types.TypeParser;
 import org.openhab.core.voice.security.ItemPermission;
 import org.openhab.core.voice.security.ItemPermissionResolver;
 
@@ -82,6 +84,32 @@ final class ToolUtil {
         }
 
         return new ItemAndPermission(item, permission);
+    }
+
+    /**
+     * Parses the <code>command</code> parameter for an item.
+     *
+     * @param itemAndPermission the item and its permission
+     * @param params the {@link org.openhab.core.tool.Tool#call} inputs
+     * @return the command
+     * @throws ToolException if the <code>command</code> parameter is missing, the item does not accept the command, or
+     *             it is read-only
+     */
+    public static Command parseCommand(ItemAndPermission itemAndPermission, Map<String, Object> params)
+            throws ToolException {
+        Item item = itemAndPermission.item();
+        if (!(params.get("command") instanceof String commandString)) {
+            throw new ToolException("Missing or invalid required parameter 'command'");
+        }
+        if (itemAndPermission.permission() == ItemPermission.READ_ONLY) {
+            throw new UnrecoverableToolException("Item is read-only: " + item.getName());
+        }
+        Command command = TypeParser.parseCommand(item.getAcceptedCommandTypes(), commandString);
+        if (command == null) {
+            throw new ToolException(
+                    "Failed to parse command '" + commandString + "' for item '" + item.getName() + "'");
+        }
+        return command;
     }
 
     /**

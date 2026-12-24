@@ -32,10 +32,7 @@ import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolException;
 import org.openhab.core.tool.ToolInput;
 import org.openhab.core.tool.ToolInputType;
-import org.openhab.core.tool.UnrecoverableToolException;
 import org.openhab.core.types.Command;
-import org.openhab.core.types.TypeParser;
-import org.openhab.core.voice.security.ItemPermission;
 import org.openhab.core.voice.security.ItemPermissionResolver;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
@@ -103,31 +100,15 @@ public class ItemCommandTool implements Tool {
 
     @Override
     public String call(Map<String, Object> params, ToolContext context) throws ToolException {
-        Object commandObj = params.get("command");
-
         ToolUtil.ItemAndPermission itemAndPermission = resolveAndValidateItem(itemRegistry, itemPermissionResolver,
                 params);
         Item item = itemAndPermission.item();
-        ItemPermission permission = itemAndPermission.permission();
-
-        if (!(commandObj instanceof String commandString)) {
-            throw new ToolException("Missing or invalid required parameter 'command'");
-        }
-
-        if (permission == ItemPermission.READ_ONLY) {
-            throw new UnrecoverableToolException("Item is read-only: " + item.getName());
-        }
-
-        Command command = TypeParser.parseCommand(item.getAcceptedCommandTypes(), commandString);
-        if (command == null) {
-            throw new ToolException(
-                    "Failed to parse command '" + commandString + "' for item '" + item.getName() + "'");
-        }
+        Command command = ToolUtil.parseCommand(itemAndPermission, params);
 
         eventPublisher
                 .post(ItemEventFactory.createCommandEvent(item.getName(), command, eventSource(context.caller())));
 
-        return "Successfully sent command '" + commandString + "' to item '" + item.getName() + "'.";
+        return "Successfully sent command '" + params.get("command") + "' to item '" + item.getName() + "'.";
     }
 
     /**
