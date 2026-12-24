@@ -53,6 +53,7 @@ import org.eclipse.jetty.util.Fields;
 import org.openhab.core.auth.client.oauth2.AccessTokenResponse;
 import org.openhab.core.auth.client.oauth2.AccessTokenResponseExtraFieldsAdapterFactory;
 import org.openhab.core.auth.client.oauth2.OAuthException;
+import org.openhab.core.auth.client.oauth2.OAuthHttpException;
 import org.openhab.core.auth.client.oauth2.OAuthResponseException;
 import org.openhab.core.io.net.http.HttpClientFactory;
 import org.openhab.core.library.types.DateTimeType;
@@ -440,7 +441,8 @@ public class OAuthConnector {
                 case HttpStatus.OK_200 -> {
                     AccessTokenResponse jsonResponse = gson.fromJson(content, AccessTokenResponse.class);
                     if (jsonResponse == null) {
-                        throw new OAuthException("Empty response content when deserializing AccessTokenResponse");
+                        throw new OAuthHttpException("Empty response content when deserializing AccessTokenResponse",
+                                statusCode);
                     }
                     jsonResponse.setCreatedOn(Instant.now()); // this is not supplied by the response
                     logger.debug("grant type {} to URL {} success", grantType, request.getURI());
@@ -449,7 +451,8 @@ public class OAuthConnector {
                 case HttpStatus.BAD_REQUEST_400 -> {
                     OAuthResponseException errorResponse = gson.fromJson(content, OAuthResponseException.class);
                     if (errorResponse == null) {
-                        throw new OAuthException("Empty response content when deserializing OAuthResponseException");
+                        throw new OAuthHttpException("Empty response content when deserializing OAuthResponseException",
+                                statusCode);
                     }
                     logger.error("grant type {} to URL {} failed with error code {}, description {}", grantType,
                             request.getURI(), errorResponse.getError(), errorResponse.getErrorDescription());
@@ -481,15 +484,15 @@ public class OAuthConnector {
                 default -> {
                     logger.error("grant type {} to URL {} failed with HTTP response code {}", grantType,
                             request.getURI(), statusCode);
-                    throw new OAuthException("Bad http response, http code " + statusCode);
+                    throw new OAuthHttpException("Bad http response, http code " + statusCode, statusCode);
                 }
             }
         } catch (InterruptedException | TimeoutException | ExecutionException e) {
             throw new IOException("Exception in oauth communication, grant type " + grantType, e);
         } catch (JsonSyntaxException e) {
-            throw new OAuthException(String.format(
+            throw new OAuthHttpException(String.format(
                     "Unable to deserialize json into AccessTokenResponse/OAuthResponseException. httpCode: %d json: %s: %s",
-                    statusCode, content, e.getMessage()), e);
+                    statusCode, content, e.getMessage()), statusCode, e);
         }
     }
 

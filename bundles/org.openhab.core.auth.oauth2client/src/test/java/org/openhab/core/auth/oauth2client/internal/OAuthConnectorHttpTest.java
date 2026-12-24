@@ -28,6 +28,9 @@ import org.eclipse.jetty.util.Callback;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.openhab.core.auth.client.oauth2.OAuthHttpException;
 import org.openhab.core.auth.client.oauth2.OAuthResponseException;
 import org.openhab.core.io.net.http.HttpClientFactory;
 
@@ -120,6 +123,18 @@ class OAuthConnectorHttpTest {
         exception = assertThrows(OAuthResponseException.class,
                 () -> connector.grantTypeRefreshToken(tokenUrl, "refresh", "client", null, null, false));
         assertEquals("", exception.getError());
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "429, {}", "503, unavailable", "400, <html>", "400, ''", "200, <html>" })
+    void reportsTheStatusOfAnAnswerWithoutTokensOrError(int status, String body) {
+        this.status = status;
+        this.body = body;
+
+        OAuthHttpException exception = assertThrows(OAuthHttpException.class,
+                () -> connector.grantTypeRefreshToken(tokenUrl, "refresh", "client", null, null, false));
+
+        assertEquals(status, exception.getStatusCode());
     }
 
     @Test
