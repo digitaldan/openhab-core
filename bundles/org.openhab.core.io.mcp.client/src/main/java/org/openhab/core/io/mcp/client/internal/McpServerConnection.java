@@ -627,9 +627,9 @@ class McpServerConnection {
         }
         transport.authorizationErrorHandler(McpHttpClientTransportAuthorizationErrorHandler
                 .fromSync((request, response, context) -> authorizationError(response)));
-        return McpClient.sync(transport.build()).clientInfo(CLIENT_INFO).initializationTimeout(INITIALIZATION_TIMEOUT)
-                .requestTimeout(REQUEST_TIMEOUT).jsonSchemaValidator(SCHEMA_VALIDATOR)
-                .toolsChangeConsumer(tools -> toolsChanged()).build();
+        return McpClient.sync(new ToolsChangedTransport(transport.build(), this::toolsChanged)).clientInfo(CLIENT_INFO)
+                .initializationTimeout(INITIALIZATION_TIMEOUT).requestTimeout(REQUEST_TIMEOUT)
+                .jsonSchemaValidator(SCHEMA_VALIDATOR).build();
     }
 
     private static String version() {

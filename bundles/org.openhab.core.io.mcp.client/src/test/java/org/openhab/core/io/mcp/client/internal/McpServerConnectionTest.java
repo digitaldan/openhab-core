@@ -38,6 +38,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.mockito.ArgumentCaptor;
+import org.openhab.core.test.java.JavaTest;
 import org.openhab.core.tool.ToolException;
 
 import io.modelcontextprotocol.spec.McpSchema;
@@ -50,7 +51,7 @@ import io.modelcontextprotocol.spec.McpSchema;
  */
 @NonNullByDefault
 @Timeout(30)
-public class McpServerConnectionTest {
+public class McpServerConnectionTest extends JavaTest {
 
     private static final long RETRY_DELAY = 1000;
 
@@ -266,6 +267,27 @@ public class McpServerConnectionTest {
 
         ping();
         assertEquals(2, server.count("tools/list"));
+    }
+
+    @Test
+    public void limitsTheToolsAfterTheServerChangedThem() throws Exception {
+        server.enableStream();
+        connect();
+        runNext();
+        assertTrue(server.awaitStreamOpened());
+        server.setToolsList(cursor -> {
+            int page = cursor == null ? 1 : Integer.parseInt(cursor);
+            return page(List.of(tool("tool" + page)), String.valueOf(page + 1));
+        });
+
+        server.sendNotification("notifications/tools/list_changed");
+        waitForAssert(() -> assertTrue(hasPendingTask()));
+        assertEquals(1, server.count("tools/list"));
+        runNext();
+
+        assertEquals(McpServerConnection.MAX_TOOL_PAGES, lastListedNames().size());
+        assertEquals(1 + McpServerConnection.MAX_TOOL_PAGES, server.count("tools/list"));
+        assertFalse(hasPendingTask());
     }
 
     @Test

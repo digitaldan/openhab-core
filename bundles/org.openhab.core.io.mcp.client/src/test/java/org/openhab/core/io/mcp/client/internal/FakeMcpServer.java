@@ -13,11 +13,16 @@
 package org.openhab.core.io.mcp.client.internal;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -56,8 +61,13 @@ class FakeMcpServer {
      * The {@link HttpStatus} record is an answer with an HTTP status and no JSON-RPC response.
      *
      * @param status the HTTP status
+     * @param challenge the {@code WWW-Authenticate} header, or {@code null} to send none
      */
-    record HttpStatus(int status) {
+    record HttpStatus(int status, @Nullable String challenge) {
+
+        HttpStatus(int status) {
+            this(status, null);
+        }
     }
 
     private static final String SESSION_HEADER = "Mcp-Session-Id";
@@ -70,6 +80,13 @@ class FakeMcpServer {
     private volatile boolean down;
     private volatile Function<@Nullable String, Object> toolsList = cursor -> page(List.of(tool("echo")), null);
     private volatile Supplier<Object> ping = Map::of;
+    private volatile Function<String, Object> toolCall = name -> new RpcError(-32602, "Unknown tool");
+    private final BlockingQueue<String> notifications = new LinkedBlockingQueue<>();
+    private final CountDownLatch streamOpened = new CountDownLatch(1);
+    private final CountDownLatch streamClosed = new CountDownLatch(1);
+    private final CountDownLatch stopped = new CountDownLatch(1);
+    private volatile boolean streaming;
+    private volatile boolean ignoringDelete;
 
     /**
      * Starts the server on a free port.
@@ -91,6 +108,7 @@ class FakeMcpServer {
      * @throws Exception if the server cannot be stopped
      */
     void stop() throws Exception {
+        stopped.countDown();
         jetty.stop();
     }
 
@@ -128,6 +146,58 @@ class FakeMcpServer {
      */
     void setPing(Supplier<Object> ping) {
         this.ping = ping;
+    }
+
+    /**
+     * Sets the answer to tools/call requests.
+     *
+     * @param toolCall the function that returns the answer for a tool name
+     */
+    void setToolCall(Function<String, Object> toolCall) {
+        this.toolCall = toolCall;
+    }
+
+    /**
+     * Makes the server keep a stream open for its notifications, as the client asks for with a GET request.
+     */
+    void enableStream() {
+        streaming = true;
+    }
+
+    /**
+     * Makes the server never answer the request that ends a session.
+     */
+    void ignoreDelete() {
+        ignoringDelete = true;
+    }
+
+    /**
+     * Sends a notification over the stream.
+     *
+     * @param method the method of the notification
+     */
+    void sendNotification(String method) {
+        notifications.add(method);
+    }
+
+    /**
+     * Waits until the client has opened the stream.
+     *
+     * @return {@code false} if it did not do so in time
+     * @throws InterruptedException if interrupted
+     */
+    boolean awaitStreamOpened() throws InterruptedException {
+        return streamOpened.await(30, TimeUnit.SECONDS);
+    }
+
+    /**
+     * Waits until the client has closed the stream.
+     *
+     * @return {@code false} if it did not do so in time
+     * @throws InterruptedException if interrupted
+     */
+    boolean awaitStreamClosed() throws InterruptedException {
+        return streamClosed.await(30, TimeUnit.SECONDS);
     }
 
     /**
@@ -208,12 +278,17 @@ class FakeMcpServer {
                 answer = toolsList.apply(cursor == null ? null : cursor.toString());
             } else if ("ping".equals(method)) {
                 answer = ping.get();
+            } else if ("tools/call".equals(method)) {
+                answer = toolCall.apply(String.valueOf(params.get("name")));
             } else {
                 answer = new RpcError(-32601, "Method not found");
             }
 
             if (answer instanceof HttpStatus status) {
                 response.setStatus(status.status());
+                if (status.challenge() != null) {
+                    response.setHeader("WWW-Authenticate", status.challenge());
+                }
                 return;
             }
             Map<String, Object> reply = new HashMap<>();
@@ -230,13 +305,42 @@ class FakeMcpServer {
 
         @Override
         @NonNullByDefault({})
-        protected void doGet(HttpServletRequest request, HttpServletResponse response) {
-            response.setStatus(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
+        protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
+            if (!streaming) {
+                response.setStatus(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
+                return;
+            }
+            response.setContentType("text/event-stream");
+            response.flushBuffer();
+            streamOpened.countDown();
+            try {
+                while (stopped.getCount() > 0) {
+                    String method = notifications.poll(50, TimeUnit.MILLISECONDS);
+                    // The comment shows whether the client is still there.
+                    String event = method == null ? ": ping\n\n"
+                            : "data: "
+                                    + JsonMapper.shared().writeValueAsString(Map.of("jsonrpc", "2.0", "method", method))
+                                    + "\n\n";
+                    response.getOutputStream().write(event.getBytes(StandardCharsets.UTF_8));
+                    response.flushBuffer();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (IOException e) {
+                streamClosed.countDown();
+            }
         }
 
         @Override
         @NonNullByDefault({})
         protected void doDelete(HttpServletRequest request, HttpServletResponse response) {
+            if (ignoringDelete) {
+                try {
+                    stopped.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
             response.setStatus(HttpServletResponse.SC_OK);
         }
     }
