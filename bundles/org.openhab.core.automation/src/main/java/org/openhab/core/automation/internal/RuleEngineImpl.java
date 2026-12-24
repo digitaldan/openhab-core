@@ -1790,6 +1790,9 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
                 } catch (ExecutionException e) {
                     logger.warn("Failed to execute rule at startlevel: {}", e.getMessage());
                     logger.trace("", e);
+                } catch (CancellationException e) {
+                    // The rule was disabled, updated or removed before its run finished
+                    logger.debug("Execution of a rule at startlevel was cancelled");
                 }
             }
             started = true;
