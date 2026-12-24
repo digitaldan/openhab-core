@@ -20,6 +20,7 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.format.FormatStyle;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Map;
 
@@ -81,6 +82,18 @@ final class ToolUtil {
         }
 
         return new ItemAndPermission(item, permission);
+    }
+
+    /**
+     * Returns whether the text contains all words of the query, ignoring the case.
+     *
+     * @param text the text to search
+     * @param query the words, separated by spaces; a blank query matches any text
+     * @return <code>true</code> if the text contains all words
+     */
+    public static boolean containsWords(String text, String query) {
+        String lowerCaseText = text.toLowerCase(Locale.ROOT);
+        return Arrays.stream(query.toLowerCase(Locale.ROOT).split("\\s+")).allMatch(lowerCaseText::contains);
     }
 
     /**
