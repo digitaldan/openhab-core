@@ -19,6 +19,7 @@ import static org.mockito.Mockito.*;
 import java.io.IOException;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -71,10 +72,13 @@ import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.HumanLanguageInterpreterRegistry;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterReply;
+import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationManager;
 import org.openhab.core.voice.tts.TTSService;
 import org.openhab.core.voice.tts.TTSServiceRegistry;
 import org.openhab.core.voice.tts.Voice;
+
+import com.google.gson.Gson;
 
 /**
  * Unit tests for {@link DialogManagerImpl}.
@@ -681,6 +685,43 @@ public class DialogManagerImplTest {
     }
 
     @Test
+    public void registrationStoredWithoutToolsStartsWithNone() throws AudioException, STTException, KSException {
+        DialogRegistration stored = Objects.requireNonNull(
+                new Gson().fromJson("{\"sourceId\":\"mic\",\"sinkId\":\"speaker\"}", DialogRegistration.class));
+        assertEquals(List.of(), stored.hliIds);
+        storage.put("mic", stored);
+        provideServicesOf(createValidContext("mic", "speaker"));
+
+        dialogManager.buildDialogRegistrations();
+
+        assertEquals(List.of(List.of()),
+                dialogManager.getDialogsContexts().stream().map(DialogContext::toolIds).toList());
+    }
+
+    @Test
+    public void registrationThatFailsDoesNotStopTheOthers() throws AudioException, STTException, KSException {
+        storage.put("broken", new DialogRegistration("broken", "speaker"));
+        storage.put("mic", new DialogRegistration("mic", "speaker"));
+        provideServicesOf(createValidContext("mic", "speaker"));
+        when(audioManager.getSource("broken")).thenThrow(new NullPointerException("broken source"));
+
+        dialogManager.buildDialogRegistrations();
+
+        assertEquals(List.of("mic"),
+                dialogManager.getDialogsContexts().stream().map(context -> context.source().getId()).toList());
+    }
+
+    private void provideServicesOf(DialogContext context) {
+        when(conversationManager.getConversation("")).thenReturn(new Conversation(""));
+        when(audioManager.getSource(context.source().getId())).thenReturn(context.source());
+        when(audioManager.getSink(context.sink().getId())).thenReturn(context.sink());
+        when(voiceServiceResolver.getKS(any())).thenReturn((KSService) context.dt());
+        when(voiceServiceResolver.getSTT(any())).thenReturn(context.stt());
+        when(voiceServiceResolver.getTTS((String) any())).thenReturn(context.tts());
+        when(voiceServiceResolver.getDefaultHLIs()).thenReturn(context.hlis());
+    }
+
+    @Test
     public void getDialogRegistrationsMarksRunningStateCorrectly() throws AudioException, STTException, KSException {
         DialogRegistration reg1 = new DialogRegistration("source-1", "sink-1");
         DialogRegistration reg2 = new DialogRegistration("source-2", "sink-2");
@@ -1012,7 +1053,7 @@ public class DialogManagerImplTest {
     }
 
     private static class InMemoryStorage<T> implements Storage<T> {
-        private final Map<String, T> map = new HashMap<>();
+        private final Map<String, T> map = new LinkedHashMap<>();
 
         @Override
         @SuppressWarnings("null")

@@ -544,7 +544,7 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
                 TimeUnit.SECONDS);
     }
 
-    private void buildDialogRegistrations() {
+    void buildDialogRegistrations() {
         List<DialogRegistration> registrations;
         synchronized (dialogRegistrationStorage) {
             registrations = dialogRegistrationStorage.getValues().stream().filter(Objects::nonNull).toList();
@@ -590,6 +590,8 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
                 logger.warn(
                         "Unable to start dialog registration for source '{}': {}. Unregister the dialog and register it again with a valid conversation id.",
                         dr.sourceId, e.getMessage());
+            } catch (RuntimeException e) {
+                logger.warn("Unable to start dialog registration for source '{}'", dr.sourceId, e);
             }
         }
     }

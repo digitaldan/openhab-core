@@ -90,6 +90,12 @@ public class DialogRegistration {
      */
     public boolean running = false;
 
+    // Used by Gson, so fields missing in a stored registration keep their defaults
+    @SuppressWarnings("unused")
+    private DialogRegistration() {
+        this("", "");
+    }
+
     public DialogRegistration(String sourceId, String sinkId) {
         this.sourceId = sourceId;
         this.sinkId = sinkId;
