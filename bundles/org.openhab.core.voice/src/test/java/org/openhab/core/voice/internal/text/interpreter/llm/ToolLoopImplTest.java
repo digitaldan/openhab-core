@@ -37,6 +37,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openhab.core.auth.Role;
 import org.openhab.core.tool.Tool;
@@ -614,6 +615,73 @@ public class ToolLoopImplTest {
         assertThat(reply("turn on the light", 1, CALLER, true), is(InterpreterReply.question("Which room?")));
 
         assertThat(contents(), is(List.of("turn on the light", "Which room?")));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Status.class, names = { "FAILED", "INVALID_INPUT", "TIMED_OUT", "DECLINED", "NOT_FOUND" })
+    public void questionIsNotAskedWhenAnotherCallFails(Status status) throws Exception {
+        when(executor.call(eq("light"), any(), any(), anyBoolean())).thenReturn(new Outcome(status, "no light"));
+        ModelToolCall question = new ModelToolCall("c1", "ask_user", Map.of("question", "The hallway too?"), null);
+        ModelToolCall call = new ModelToolCall("c2", "light", Map.of("level", 50), null);
+        model.reply(new ModelReply(null, List.of(question, call), null))
+                .reply(new ModelReply("The light does not work.", List.of(), null));
+
+        assertThat(reply("turn on the light"), is(InterpreterReply.answer("The light does not work.")));
+
+        assertThat(model.requests.get(1).messages(),
+                is(List.of(new ModelMessage.User("turn on the light"),
+                        new ModelMessage.ToolCalls(List.of(question, call)),
+                        new ModelMessage.ToolResult("c1", "ask_user",
+                                "The question was not asked, as another call failed."),
+                        new ModelMessage.ToolResult("c2", "light", "no light"))));
+        assertThat(contents(), not(hasItem("The hallway too?")));
+    }
+
+    @Test
+    public void questionIsNotAskedNextToAnUnknownTool() throws Exception {
+        ModelToolCall unknown = new ModelToolCall("c1", "missing", Map.of(), null);
+        ModelToolCall question = new ModelToolCall("c2", "ask_user", Map.of("question", "Which room?"), null);
+        model.reply(new ModelReply(null, List.of(unknown, question), null))
+                .reply(new ModelReply("Sorry", List.of(), null));
+
+        assertThat(reply("turn on the light"), is(InterpreterReply.answer("Sorry")));
+
+        assertThat(model.requests.get(1).messages().subList(2, 4), is(List.of(
+                new ModelMessage.ToolResult("c1", "missing", "There is no tool 'missing'."),
+                new ModelMessage.ToolResult("c2", "ask_user", "The question was not asked, as another call failed."))));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "", "One moment." })
+    public void questionIsNotAskedInTheLastRoundWhenAnotherCallIsDropped(String text) {
+        ModelToolCall call = new ModelToolCall("c1", "light", Map.of("level", 50), null);
+        ModelToolCall question = new ModelToolCall("c2", "ask_user", Map.of("question", "The hallway too?"), null);
+        model.reply(new ModelReply(text, List.of(call, question), "thinking"));
+
+        InterpretationException e = assertThrows(InterpretationException.class,
+                () -> reply("turn on the light", 1, CALLER, true));
+
+        assertThat(e, is(not(instanceOf(UnrecoverableInterpretationException.class))));
+        verifyNoInteractions(executor);
+        assertThat(contents(), is(List.of("turn on the light")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    public void confirmationWinsOverAQuestion(boolean questionFirst) throws Exception {
+        ModelToolCall question = new ModelToolCall("c1", "ask_user", Map.of("question", "The hallway too?"), null);
+        ModelToolCall unlock = new ModelToolCall("c2", "unlock", Map.of("door", "front"), null);
+        model.reply(new ModelReply(null, questionFirst ? List.of(question, unlock) : List.of(unlock, question), null))
+                .reply(new ModelReply("The door is unlocked.", List.of(), null));
+
+        assertThat(reply("unlock the front door"), is(InterpreterReply.question("Should I run Unlock (door: front)?")));
+        assertThat(contents(), not(hasItem("The hallway too?")));
+
+        assertThat(reply("yes"), is(InterpreterReply.answer("The door is unlocked.")));
+        verify(executor).call(eq("unlock"), any(), any(), eq(false));
+        verify(executor).call(eq("unlock"), eq(Map.of("door", "front")), any(), eq(true));
+        verifyNoMoreInteractions(executor);
+        assertThat(contents(), not(hasItem("The hallway too?")));
     }
 
     @Test

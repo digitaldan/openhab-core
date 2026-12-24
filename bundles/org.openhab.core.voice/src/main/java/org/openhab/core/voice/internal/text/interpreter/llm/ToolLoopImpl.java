@@ -77,6 +77,7 @@ public class ToolLoopImpl implements ToolLoop {
     private static final String NOT_CONFIRMED_RESULT = "The call was not made, as the user must confirm it first.";
     private static final String QUESTION = "question";
     private static final String NO_QUESTION_RESULT = "Missing required input '" + QUESTION + "'.";
+    private static final String NOT_ASKED_RESULT = "The question was not asked, as another call failed.";
     private static final ModelTool ASK_USER_TOOL = new ModelTool(ASK_USER,
             "Asks the user a question and waits for the answer. Use it only when you cannot continue without the "
                     + "answer. Do not use it to confirm a tool call, as the user is asked for that automatically.",
@@ -160,14 +161,20 @@ public class ToolLoopImpl implements ToolLoop {
                 thinking = null;
             }
             String text = Objects.requireNonNullElse(reply.text(), "");
-            String question = canAsk ? question(reply) : "";
+            String question = canAsk ? question(reply.toolCalls()) : "";
+            boolean onlyAsks = !question.isEmpty()
+                    && reply.toolCalls().stream().allMatch(call -> ASK_USER.equals(call.name()));
             boolean lastRound = round == maxRounds;
+            if (lastRound && !onlyAsks && !reply.toolCalls().isEmpty()) {
+                logger.debug("Not making the calls of the last round: {}",
+                        reply.toolCalls().stream().map(ModelToolCall::name).toList());
+            }
             // tool calls are not made in the last round, as no request is left to send their results to the model
             if (reply.toolCalls().isEmpty() || (lastRound && !text.isBlank() && question.isEmpty())) {
                 addMessage(conversation, thinking, ConversationRole.OPENHAB, text);
                 return InterpreterReply.answer(text);
             }
-            if (lastRound && question.isEmpty()) {
+            if (lastRound && !onlyAsks) {
                 break;
             }
             // some models also write the question as text
@@ -177,15 +184,17 @@ public class ToolLoopImpl implements ToolLoop {
                 thinking = null;
             }
 
-            if (lastRound) {
+            if (onlyAsks) {
                 return ask(conversation, thinking, question);
             }
 
             messages.add(new ModelMessage.ToolCalls(reply.toolCalls(), thinking));
             boolean stored = false;
+            boolean failed = false;
             for (ModelToolCall call : reply.toolCalls()) {
                 if (canAsk && ASK_USER.equals(call.name())) {
-                    messages.add(new ModelMessage.ToolResult(call.id(), call.name(), NO_QUESTION_RESULT));
+                    messages.add(new ModelMessage.ToolResult(call.id(), call.name(),
+                            question(List.of(call)).isEmpty() ? NO_QUESTION_RESULT : NOT_ASKED_RESULT));
                     continue;
                 }
                 Tool tool = toolsByName.get(call.name());
@@ -193,6 +202,7 @@ public class ToolLoopImpl implements ToolLoop {
                     logger.debug("The model asked for the unknown tool '{}'", call.name());
                     messages.add(new ModelMessage.ToolResult(call.id(), call.name(),
                             "There is no tool '" + call.name() + "'."));
+                    failed = true;
                     continue;
                 }
 
@@ -209,6 +219,7 @@ public class ToolLoopImpl implements ToolLoop {
                 addMessage(conversation, ConversationRole.TOOL_RETURN, result);
                 messages.add(new ModelMessage.ToolResult(call.id(), call.name(), result));
                 changed = changed || hasChanged(tool, outcome);
+                failed = failed || outcome.status() != Outcome.Status.DONE;
 
                 if (outcome.status() == Outcome.Status.STOPPED) {
                     throw new UnrecoverableInterpretationException(outcome.text());
@@ -223,8 +234,8 @@ public class ToolLoopImpl implements ToolLoop {
                             outcome.text(), locale);
                 }
             }
-            // asked after the other calls of the reply were made
-            if (!question.isEmpty()) {
+            // the model must see a failed call first, as the user would not learn about it from the question
+            if (!question.isEmpty() && !failed) {
                 return ask(conversation, thinking, question);
             }
         }
@@ -233,13 +244,12 @@ public class ToolLoopImpl implements ToolLoop {
     }
 
     /**
-     * Returns the questions the model asks the user in the reply, or an empty string if none.
+     * Returns the questions the model asks the user with the calls, or an empty string if none.
      */
-    private static String question(ModelReply reply) {
-        return reply.toolCalls().stream().filter(call -> ASK_USER.equals(call.name()))
-                .map(call -> call.arguments().get(QUESTION)).filter(Objects::nonNull)
-                .map(question -> String.valueOf(question).trim()).filter(question -> !question.isEmpty())
-                .collect(Collectors.joining(" "));
+    private static String question(List<ModelToolCall> calls) {
+        return calls.stream().filter(call -> ASK_USER.equals(call.name())).map(call -> call.arguments().get(QUESTION))
+                .filter(Objects::nonNull).map(question -> String.valueOf(question).trim())
+                .filter(question -> !question.isEmpty()).collect(Collectors.joining(" "));
     }
 
     /**

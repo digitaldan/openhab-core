@@ -34,7 +34,9 @@ import org.openhab.core.voice.text.UnrecoverableInterpretationException;
  * {@link InterpreterContext#canReply()}, the call is not made and the answer says that it must be confirmed.
  * <p>
  * If the user can reply and there are tools to offer, the model is also offered the tool {@value #ASK_USER} to ask the
- * user a question. The loop then ends with the question, and the model gets the answer with the next message.
+ * user a question. Other calls of the same reply are made first. If one of them fails, the model gets its result and
+ * the question is not asked. Otherwise the loop ends with the question, and the model gets the answer with the next
+ * message.
  *
  * @author Dan Cunningham - Initial contribution
  * @since 5.4.0
