@@ -291,6 +291,20 @@ public class McpServerConnectionTest extends JavaTest {
     }
 
     @Test
+    public void unauthorizedToolCallNeedsALogin() {
+        server.setToolCall(name -> new HttpStatus(401, "Bearer scope=\"tools\""));
+        McpServerConnection connection = connect();
+        runNext();
+
+        assertThrows(ToolException.class, () -> connection.callTool("echo", Map.of()));
+        runNext();
+
+        verify(listener).disconnected(any());
+        assertEquals(McpServerStatus.LOGIN_REQUIRED, connection.getStatus().status());
+        assertFalse(hasPendingTask());
+    }
+
+    @Test
     public void closesTheStreamWhenTheServerDoesNotEndTheSession() throws Exception {
         server.enableStream();
         server.ignoreDelete();

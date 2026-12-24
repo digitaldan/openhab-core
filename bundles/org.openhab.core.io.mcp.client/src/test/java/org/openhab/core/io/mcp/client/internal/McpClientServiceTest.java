@@ -569,6 +569,26 @@ public class McpClientServiceTest extends JavaTest {
     }
 
     @Test
+    public void reconnectsAfterATemporaryFailureOfTheAuthorizationServer() throws Exception {
+        acceptTokensFrom(1);
+        put("search", update(url(), true));
+        waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
+        finishLogin(query(service.startLogin("search", CALLBACK_URL)));
+        waitForAssert(() -> assertEquals(2, uids().size()));
+
+        authorizationServer.tokenAnswer = grantType -> new FakeAuthorizationServer.Answer(503, "");
+        acceptTokensFrom(2);
+
+        waitForAssert(() -> assertEquals(McpServerStatus.ERROR, info("search").status()));
+        assertTrue(Objects.requireNonNull(info("search").statusMessage()).contains("HTTP 503"));
+        assertTrue(info("search").loggedIn());
+
+        authorizationServer.tokenAnswer = grantType -> null;
+        waitForAssert(() -> assertEquals(McpServerStatus.CONNECTED, info("search").status()));
+        assertEquals("hello", tool("mcp:search:echo").call(Map.of("text", "hello"), CONTEXT));
+    }
+
+    @Test
     public void logoutRemovesTheTokens() throws Exception {
         acceptTokensFrom(1);
         put("search", update(url(), true));

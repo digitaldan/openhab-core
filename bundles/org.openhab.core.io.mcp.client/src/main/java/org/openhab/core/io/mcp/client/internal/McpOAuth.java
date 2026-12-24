@@ -26,6 +26,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -33,6 +34,7 @@ import org.openhab.core.auth.client.oauth2.AccessTokenResponse;
 import org.openhab.core.auth.client.oauth2.OAuthClientService;
 import org.openhab.core.auth.client.oauth2.OAuthException;
 import org.openhab.core.auth.client.oauth2.OAuthFactory;
+import org.openhab.core.auth.client.oauth2.OAuthHttpException;
 import org.openhab.core.auth.client.oauth2.OAuthResponseException;
 import org.openhab.core.io.mcp.client.internal.McpOAuthDiscovery.AuthorizationServer;
 import org.openhab.core.io.mcp.client.internal.McpOAuthDiscovery.Challenge;
@@ -88,16 +90,19 @@ class McpOAuth {
          *
          * @return the access token
          * @throws McpLoginRequiredException if the server needs a new login
-         * @throws IOException if the authorization server cannot be reached
+         * @throws IOException if the token cannot be refreshed at the moment
          */
         String accessToken() throws McpLoginRequiredException, IOException;
 
         /**
-         * Refreshes the access token after the server refused it. May block.
+         * Refreshes the access token after the server refused it, unless another request has already done so. May
+         * block.
          *
-         * @return {@code true} if there is a new access token
+         * @param refusedToken the access token that the server refused
+         * @return {@code true} if there is a new access token, {@code false} if the server needs a new login
+         * @throws IOException if the token cannot be refreshed at the moment
          */
-        boolean refreshAfterRefusal();
+        boolean refreshAfterRefusal(String refusedToken) throws IOException;
     }
 
     static final Duration LOGIN_TIMEOUT = Duration.ofMinutes(10);
@@ -109,6 +114,11 @@ class McpOAuth {
     private static final String HANDLE_PREFIX = "mcp-client:";
     private static final String LOGIN_HANDLE_PREFIX = "mcp-client-login:";
     private static final String RESOURCE = "resource";
+    // The errors that say that the tokens can no longer be used.
+    private static final Set<String> REVOKED_ERRORS = Set.of("invalid_grant", "invalid_client", "unauthorized_client");
+    // The empty error stands for an answer without an error code.
+    private static final Set<String> TEMPORARY_ERRORS = Set.of("", "temporarily_unavailable", "server_error");
+    private static final Duration UNKNOWN_LIFETIME = Duration.ofDays(36500);
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final Logger logger = LoggerFactory.getLogger(McpOAuth.class);
@@ -121,7 +131,7 @@ class McpOAuth {
     // Guarded by this object.
     private final Map<String, PendingLogin> pendingLogins = new HashMap<>();
     // The client services this class added the resource field to, by server id. Guarded by this object.
-    private final Map<String, OAuthClientService> services = new HashMap<>();
+    private final Map<String, TokenService> services = new HashMap<>();
 
     private volatile @Nullable String cloudUrl;
 
@@ -259,6 +269,10 @@ class McpOAuth {
             } catch (OAuthException | IOException e) {
                 throw new McpLoginException("Cannot get the tokens from the authorization server.", e);
             }
+            String accessToken = response.getAccessToken();
+            if (accessToken == null || accessToken.isBlank()) {
+                throw new McpLoginException("The authorization server sent no access token.");
+            }
             storeTokens(login, response);
             logger.debug("Logged in to MCP server '{}'", login.serverId());
             return new Login(login.serverId(), login.serverUrl());
@@ -296,50 +310,91 @@ class McpOAuth {
         return new Tokens() {
             @Override
             public String accessToken() throws McpLoginRequiredException, IOException {
-                OAuthClientService service = service(serverId);
-                if (service == null) {
-                    throw new McpLoginRequiredException();
-                }
-                AccessTokenResponse response;
-                try {
-                    response = service.getAccessTokenResponse();
-                } catch (OAuthResponseException e) {
-                    logger.debug("The authorization server refused to refresh the token of MCP server '{}': {}",
-                            serverId, describe(e));
-                    refused(serverId);
-                    throw new McpLoginRequiredException();
-                } catch (OAuthException e) {
-                    logger.debug("Cannot use the tokens of MCP server '{}': {}", serverId, e.getMessage());
-                    throw new McpLoginRequiredException();
-                }
-                String token = response == null ? null : response.getAccessToken();
-                if (response == null || token == null || (response.getExpiresIn() > 0
-                        && response.getRefreshToken() == null && response.isExpired(Instant.now(), 0))) {
-                    throw new McpLoginRequiredException();
-                }
-                return token;
+                return McpOAuth.this.accessToken(serverId, null);
             }
 
             @Override
-            public boolean refreshAfterRefusal() {
-                OAuthClientService service = service(serverId);
-                if (service == null) {
-                    return false;
-                }
+            public boolean refreshAfterRefusal(String refusedToken) throws IOException {
                 try {
-                    service.refreshToken();
-                    return true;
-                } catch (OAuthResponseException e) {
-                    logger.debug("The authorization server refused to refresh the token of MCP server '{}': {}",
-                            serverId, describe(e));
-                    refused(serverId);
-                    return false;
-                } catch (OAuthException | IOException e) {
-                    logger.debug("Cannot refresh the token of MCP server '{}': {}", serverId, e.getMessage());
+                    return !refusedToken.equals(McpOAuth.this.accessToken(serverId, refusedToken));
+                } catch (McpLoginRequiredException e) {
                     return false;
                 }
             }
         };
+    }
+
+    // Refreshes the token if it has expired or is the refused one.
+    private String accessToken(String serverId, @Nullable String refusedToken)
+            throws McpLoginRequiredException, IOException {
+        TokenService current = service(serverId);
+        if (current == null) {
+            throw new McpLoginRequiredException();
+        }
+        OAuthClientService service = current.service();
+        // Requests that were refused at the same time wait here, so that only the first one refreshes the token.
+        synchronized (current.lock()) {
+            try {
+                AccessTokenResponse response = service.getAccessTokenResponse();
+                if (response != null && refusedToken != null && refusedToken.equals(response.getAccessToken())) {
+                    response = service.refreshToken();
+                }
+                String token = response == null ? null : response.getAccessToken();
+                if (response == null || token == null) {
+                    throw new McpLoginRequiredException();
+                }
+                if (hasUnknownLifetime(response)) {
+                    keepUntilRefused(response);
+                    service.importAccessTokenResponse(response);
+                } else if (response.getRefreshToken() == null && response.isExpired(Instant.now(), 0)) {
+                    throw new McpLoginRequiredException();
+                }
+                return token;
+            } catch (OAuthResponseException e) {
+                logger.debug("The authorization server refused to refresh the token of MCP server '{}': {} {}",
+                        serverId, e.getError(), e.getErrorDescription());
+                if (REVOKED_ERRORS.contains(e.getError())) {
+                    if (refused(serverId, current)) {
+                        throw new McpLoginRequiredException();
+                    }
+                    throw loginChanged(serverId);
+                } else if (TEMPORARY_ERRORS.contains(e.getError())) {
+                    throw new IOException("The authorization server cannot refresh the access token at the moment.");
+                }
+                throw new McpLoginRequiredException();
+            } catch (OAuthHttpException e) {
+                logger.debug("Cannot refresh the token of MCP server '{}'", serverId, e);
+                throw new IOException(
+                        "The authorization server did not refresh the access token (HTTP " + e.getStatusCode() + ").");
+            } catch (OAuthException e) {
+                logger.debug("Cannot use the tokens of MCP server '{}': {}", serverId, e.getMessage());
+                if (service.isClosed()) {
+                    throw loginChanged(serverId);
+                }
+                throw new McpLoginRequiredException();
+            } catch (IOException e) {
+                logger.debug("Cannot refresh the token of MCP server '{}'", serverId, e);
+                // Without the cause, which would look as if the MCP server itself could not be reached.
+                throw new IOException("Cannot reach the authorization server to refresh the access token.");
+            }
+        }
+    }
+
+    // The failure of a request whose tokens were replaced or removed in the meantime.
+    private IOException loginChanged(String serverId) throws McpLoginRequiredException {
+        if (service(serverId) == null) {
+            throw new McpLoginRequiredException();
+        }
+        return new IOException("The login to the server has changed.");
+    }
+
+    private static boolean hasUnknownLifetime(AccessTokenResponse response) {
+        return response.getExpiresIn() <= 0;
+    }
+
+    // The OAuth client treats a token without a lifetime as expired and would refresh it for every request.
+    private static void keepUntilRefused(AccessTokenResponse response) {
+        response.setExpiresIn(UNKNOWN_LIFETIME.toSeconds());
     }
 
     /**
@@ -347,25 +402,28 @@ class McpOAuth {
      *
      * @param serverId the server id
      */
-    void logout(String serverId) {
-        synchronized (this) {
-            services.remove(serverId);
-        }
+    synchronized void logout(String serverId) {
+        services.remove(serverId);
         oauthFactory.deleteServiceAndAccessToken(HANDLE_PREFIX + serverId);
         McpOAuthRecord record = records.get(serverId);
-        if (record != null && record.resource() != null) {
+        if (record != null) {
             records.put(serverId, new McpOAuthRecord(null, record.registration(), record.registrationUnconfirmed()));
         }
     }
 
-    // The authorization server may have forgotten the registered client as well, which the next login would only
-    // show on the server's own page. So the client is registered again at the next login.
-    private void refused(String serverId) {
-        logout(serverId);
+    // Removes the tokens unless they belong to a newer login. The authorization server may have forgotten the
+    // registered client as well, which the next login would only show on the server's own page. So the client is
+    // registered again at the next login.
+    private synchronized boolean refused(String serverId, TokenService refused) {
+        if (!refused.equals(services.get(serverId))) {
+            return false;
+        }
         McpOAuthRecord record = records.get(serverId);
-        if (record != null && record.registration() != null) {
+        logout(serverId);
+        if (record != null) {
             records.put(serverId, new McpOAuthRecord(null, record.registration(), true));
         }
+        return true;
     }
 
     /**
@@ -429,16 +487,17 @@ class McpOAuth {
                 + " needs a client id. Enter the client id that its provider gave you.");
     }
 
-    private void storeTokens(PendingLogin login, AccessTokenResponse response) throws McpLoginException {
+    private synchronized void storeTokens(PendingLogin login, AccessTokenResponse response) throws McpLoginException {
         String handle = HANDLE_PREFIX + login.serverId();
-        synchronized (this) {
-            services.remove(login.serverId());
-        }
+        services.remove(login.serverId());
         oauthFactory.deleteServiceAndAccessToken(handle);
         Client client = login.client();
+        // Without a scope, as it would be sent with every refresh, although fewer scopes may have been granted.
         OAuthClientService service = oauthFactory.createOAuthClientService(handle, login.tokenEndpoint(),
-                login.authorizationEndpoint(), client.clientId(), client.clientSecret(), login.scope(),
-                client.basicAuth());
+                login.authorizationEndpoint(), client.clientId(), client.clientSecret(), null, client.basicAuth());
+        if (hasUnknownLifetime(response)) {
+            keepUntilRefused(response);
+        }
         try {
             service.importAccessTokenResponse(response);
         } catch (OAuthException e) {
@@ -452,24 +511,25 @@ class McpOAuth {
                 new McpOAuthRecord(login.resource(), record == null ? null : record.registration(), false));
     }
 
-    private synchronized @Nullable OAuthClientService service(String serverId) {
-        OAuthClientService service = services.get(serverId);
-        if (service != null && !service.isClosed()) {
-            return service;
+    private synchronized @Nullable TokenService service(String serverId) {
+        TokenService current = services.get(serverId);
+        if (current != null && !current.service().isClosed()) {
+            return current;
         }
         McpOAuthRecord record = records.get(serverId);
         String resource = record == null ? null : record.resource();
         if (resource == null) {
             return null;
         }
-        service = oauthFactory.getOAuthClientService(HANDLE_PREFIX + serverId);
+        OAuthClientService service = oauthFactory.getOAuthClientService(HANDLE_PREFIX + serverId);
         if (service == null) {
             return null;
         }
         // The token endpoint must get the resource with every request, also when refreshing (RFC 8707).
         service.addExtraAuthField(RESOURCE, resource);
-        services.put(serverId, service);
-        return service;
+        current = new TokenService(service, new Object());
+        services.put(serverId, current);
+        return current;
     }
 
     private static void checkCallbackUrl(String callbackUrl) throws McpLoginException {
@@ -517,6 +577,15 @@ class McpOAuth {
         public String toString() {
             return "Client[clientId=" + clientId + ", redirectUri=" + redirectUri + "]";
         }
+    }
+
+    /**
+     * The client service with the tokens of a server.
+     *
+     * @param service the client service
+     * @param lock the lock held while getting or refreshing a token, which may take long
+     */
+    private record TokenService(OAuthClientService service, Object lock) {
     }
 
     private record PendingLogin(String serverId, URI serverUrl, String issuer, boolean issRequired, Client client,

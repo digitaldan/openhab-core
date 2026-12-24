@@ -12,6 +12,7 @@
  */
 package org.openhab.core.io.mcp.client.internal;
 
+import java.io.IOException;
 import java.net.ConnectException;
 import java.net.http.HttpResponse;
 import java.time.Duration;
@@ -37,8 +38,8 @@ import org.slf4j.LoggerFactory;
 import io.modelcontextprotocol.client.McpClient;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
+import io.modelcontextprotocol.client.transport.HttpRequestSnapshot;
 import io.modelcontextprotocol.client.transport.McpHttpClientTransportAuthorizationException;
-import io.modelcontextprotocol.client.transport.customizer.McpHttpClientTransportAuthorizationErrorHandler;
 import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.json.jackson3.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.json.schema.JsonSchemaValidator;
@@ -117,6 +118,7 @@ class McpServerConnection {
     private static final Duration CLOSE_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration INITIALIZATION_TIMEOUT = Duration.ofSeconds(20);
     private static final Duration MAX_RETRY_DELAY = Duration.ofMinutes(5);
+    private static final String BEARER = "Bearer ";
     private static final int MAX_RESPONSE_SIZE = 2 * 1024 * 1024;
     private static final int MAX_LOGGED_NAME_LENGTH = 128;
     private static final int MAX_REASON_LENGTH = 200;
@@ -556,8 +558,8 @@ class McpServerConnection {
             if (cause instanceof McpLoginRequiredException) {
                 return new Status(McpServerStatus.LOGIN_REQUIRED, "Log in to use the server.");
             }
-            if (cause instanceof McpHttpClientTransportAuthorizationException refused) {
-                int code = refused.getResponseInfo().statusCode();
+            if (cause instanceof McpHttpClientTransportAuthorizationException refusal) {
+                int code = refusal.getResponseInfo().statusCode();
                 if (config.token() != null) {
                     return new Status(McpServerStatus.ERROR, "The server refused the access token (HTTP " + code
                             + "). Check the token, or remove it to log in with OAuth.");
@@ -575,10 +577,15 @@ class McpServerConnection {
     }
 
     // Called by the transport on a 401 or 403 response; returns whether to send the request again.
-    private boolean authorizationError(HttpResponse.ResponseInfo response) {
+    private boolean authorizationError(HttpRequestSnapshot request, HttpResponse.ResponseInfo response)
+            throws IOException {
         challenge = response.headers().firstValue("WWW-Authenticate").orElse(null);
         McpOAuth.Tokens tokens = this.tokens;
-        return response.statusCode() == 401 && tokens != null && tokens.refreshAfterRefusal();
+        @Nullable
+        String authorization = request.headers().firstValue("Authorization").orElse(null);
+        return response.statusCode() == 401 && tokens != null && authorization != null
+                && authorization.startsWith(BEARER)
+                && tokens.refreshAfterRefusal(authorization.substring(BEARER.length()));
     }
 
     // Callers hold the lock of this object.
@@ -619,21 +626,22 @@ class McpServerConnection {
         McpOAuth.Tokens tokens = this.tokens;
         if (token != null) {
             transport.addHttpRequestCustomizer(
-                    (request, method, uri, body, context) -> request.header("Authorization", "Bearer " + token));
+                    (request, method, uri, body, context) -> request.header("Authorization", BEARER + token));
         } else if (tokens != null) {
             // Getting the token may refresh it, which blocks.
             transport.addAsyncHttpRequestCustomizer((request, method, uri, body, context) -> Mono
-                    .fromCallable(() -> request.header("Authorization", "Bearer " + tokens.accessToken()))
+                    .fromCallable(() -> request.header("Authorization", BEARER + tokens.accessToken()))
                     .subscribeOn(Schedulers.boundedElastic()));
         }
-        transport.authorizationErrorHandler(McpHttpClientTransportAuthorizationErrorHandler
-                .fromSync((request, response, context) -> authorizationError(response)));
         // The streams stay open until the request that ends the session has been answered or has failed.
         transport.addHttpRequestCustomizer((request, method, uri, body, context) -> {
             if ("DELETE".equals(method)) {
                 request.timeout(CLOSE_TIMEOUT);
             }
         });
+        // Refreshing the token blocks. Its failure becomes the failure of the refused request.
+        transport.authorizationErrorHandler((request, response, context) -> Mono
+                .fromCallable(() -> authorizationError(request, response)).subscribeOn(Schedulers.boundedElastic()));
         return McpClient.sync(new ToolsChangedTransport(transport.build(), this::toolsChanged)).clientInfo(CLIENT_INFO)
                 .initializationTimeout(INITIALIZATION_TIMEOUT).requestTimeout(REQUEST_TIMEOUT)
                 .jsonSchemaValidator(SCHEMA_VALIDATOR).build();

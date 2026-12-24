@@ -17,9 +17,11 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -54,6 +56,15 @@ public class FakeAuthorizationServer extends HttpServlet {
     public record TokenRequest(Map<String, String> parameters, String authorization) {
     }
 
+    /**
+     * An answer of the token endpoint.
+     *
+     * @param status the HTTP status
+     * @param body the body
+     */
+    public record Answer(int status, String body) {
+    }
+
     private final transient Gson gson = new Gson();
     private final transient Supplier<String> baseUrl;
 
@@ -65,6 +76,11 @@ public class FakeAuthorizationServer extends HttpServlet {
     public volatile boolean refreshRefused;
     // Some servers refuse with 401 and no WWW-Authenticate header.
     public volatile int refreshRefusalStatus = 400;
+    // Returns the answer to a token request with the given grant type, or null to handle the request normally.
+    public transient volatile Function<String, @Nullable Answer> tokenAnswer = grantType -> null;
+    // Left out of the answer when null.
+    public volatile @Nullable Integer expiresIn = 3600;
+    public volatile @Nullable String grantedScope;
     private volatile @Nullable String code;
     private volatile @Nullable String codeChallenge;
     private volatile int tokenCount;
@@ -143,10 +159,17 @@ public class FakeAuthorizationServer extends HttpServlet {
     }
 
     private void token(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        Map<String, String> parameters = new java.util.HashMap<>();
+        Map<String, String> parameters = new HashMap<>();
         request.getParameterMap().forEach((name, values) -> parameters.put(name, values[0]));
         String authorization = request.getHeader("Authorization");
         tokenRequests.add(new TokenRequest(parameters, authorization == null ? "" : authorization));
+        Answer answer = tokenAnswer.apply(parameters.getOrDefault("grant_type", ""));
+        if (answer != null) {
+            response.setStatus(answer.status());
+            response.setContentType("application/json");
+            response.getWriter().write(answer.body());
+            return;
+        }
         if (!(baseUrl.get() + "/mcp").equals(parameters.get("resource"))) {
             json(response, 400, Map.of("error", "invalid_target"));
             return;
@@ -167,8 +190,17 @@ public class FakeAuthorizationServer extends HttpServlet {
             return;
         }
         tokenCount++;
-        json(response, 200, Map.of("access_token", "at-" + tokenCount, "token_type", "Bearer", "expires_in", 3600,
+        Map<String, Object> tokens = new HashMap<>(Map.of("access_token", "at-" + tokenCount, "token_type", "Bearer",
                 "refresh_token", "rt-" + tokenCount));
+        Integer expiresIn = this.expiresIn;
+        if (expiresIn != null) {
+            tokens.put("expires_in", expiresIn);
+        }
+        String grantedScope = this.grantedScope;
+        if (grantedScope != null) {
+            tokens.put("scope", grantedScope);
+        }
+        json(response, 200, tokens);
     }
 
     private void json(HttpServletResponse response, int status, Object body) throws IOException {
