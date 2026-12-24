@@ -159,15 +159,12 @@ public class ToolLoopImpl implements ToolLoop {
             if (thinking != null && thinking.isBlank()) {
                 thinking = null;
             }
-            if (thinking != null) {
-                addMessage(conversation, ConversationRole.THINKING, thinking);
-            }
             String text = Objects.requireNonNullElse(reply.text(), "");
             String question = canAsk ? question(reply) : "";
             boolean lastRound = round == maxRounds;
             // tool calls are not made in the last round, as no request is left to send their results to the model
             if (reply.toolCalls().isEmpty() || (lastRound && !text.isBlank() && question.isEmpty())) {
-                addMessage(conversation, ConversationRole.OPENHAB, text);
+                addMessage(conversation, thinking, ConversationRole.OPENHAB, text);
                 return InterpreterReply.answer(text);
             }
             if (lastRound && question.isEmpty()) {
@@ -175,13 +172,13 @@ public class ToolLoopImpl implements ToolLoop {
             }
             // some models also write the question as text
             if (!text.isBlank() && !text.trim().equals(question)) {
-                addMessage(conversation, ConversationRole.OPENHAB, text);
+                addMessage(conversation, thinking, ConversationRole.OPENHAB, text);
                 messages.add(new ModelMessage.Assistant(text, thinking));
                 thinking = null;
             }
 
             if (lastRound) {
-                return ask(conversation, question);
+                return ask(conversation, thinking, question);
             }
 
             messages.add(new ModelMessage.ToolCalls(reply.toolCalls(), thinking));
@@ -201,10 +198,11 @@ public class ToolLoopImpl implements ToolLoop {
 
                 String uid = tool.getUID();
                 Map<String, Object> arguments = withoutNulls(call.arguments());
-                addMessage(conversation, ConversationRole.TOOL_CALL,
+                addMessage(conversation, thinking, ConversationRole.TOOL_CALL,
                         new ToolCall(uid, arguments, call.id(), call.providerData(), stored ? Boolean.TRUE : null)
                                 .toJson());
                 stored = true;
+                thinking = null;
                 Outcome outcome = executor.call(uid, call.arguments(), toolContext, false);
                 String result = outcome.status() == Outcome.Status.NEEDS_CONFIRMATION ? NOT_CONFIRMED_RESULT
                         : outcome.text();
@@ -227,7 +225,7 @@ public class ToolLoopImpl implements ToolLoop {
             }
             // asked after the other calls of the reply were made
             if (!question.isEmpty()) {
-                return ask(conversation, question);
+                return ask(conversation, thinking, question);
             }
         }
         String message = text(locale, MODEL_NO_ANSWER).replace("<requests>", String.valueOf(maxRounds));
@@ -248,9 +246,9 @@ public class ToolLoopImpl implements ToolLoop {
      * Ends the request with a question. It is stored as a normal answer, so the reply of the user follows it in the
      * history sent to the model.
      */
-    private static InterpreterReply ask(Conversation conversation, String question)
+    private static InterpreterReply ask(Conversation conversation, @Nullable String thinking, String question)
             throws UnrecoverableInterpretationException {
-        addMessage(conversation, ConversationRole.OPENHAB, question);
+        addMessage(conversation, thinking, ConversationRole.OPENHAB, question);
         return InterpreterReply.question(question);
     }
 
@@ -372,6 +370,18 @@ public class ToolLoopImpl implements ToolLoop {
             case DONE, FAILED, TIMED_OUT, STOPPED -> true;
             case INVALID_INPUT, DECLINED, NEEDS_CONFIRMATION, NOT_FOUND -> false;
         };
+    }
+
+    /**
+     * Adds a message of a model reply, after the thinking that led to it. Thinking is not added on its own, as
+     * {@link #history} would send it with a later reply.
+     */
+    private static void addMessage(Conversation conversation, @Nullable String thinking, ConversationRole role,
+            String content) throws UnrecoverableInterpretationException {
+        if (thinking != null) {
+            addMessage(conversation, ConversationRole.THINKING, thinking);
+        }
+        addMessage(conversation, role, content);
     }
 
     private static int addMessage(Conversation conversation, ConversationRole role, String content)

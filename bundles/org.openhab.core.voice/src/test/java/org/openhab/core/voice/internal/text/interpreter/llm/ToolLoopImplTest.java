@@ -425,8 +425,8 @@ public class ToolLoopImplTest {
     @CsvSource({ "CHANGE,DONE,true", "CHANGE,TIMED_OUT,true", "RISKY,DONE,true", "READ,DONE,false",
             "CHANGE,FAILED,true", "RISKY,FAILED,true", "READ,FAILED,false", "CHANGE,INVALID_INPUT,false",
             "CHANGE,DECLINED,false", "CHANGE,NOT_FOUND,false" })
-    public void modelFailureAfterAToolCallIsUnrecoverableIfTheToolMayHaveChangedSomething(ToolEffect effect, Status status,
-            boolean unrecoverable) {
+    public void modelFailureAfterAToolCallIsUnrecoverableIfTheToolMayHaveChangedSomething(ToolEffect effect,
+            Status status, boolean unrecoverable) {
         when(light.getEffect()).thenReturn(effect);
         when(executor.call(eq("light"), any(), any(), anyBoolean())).thenReturn(new Outcome(status, "result"));
         model.reply(new ModelReply(null, List.of(new ModelToolCall("c1", "light", Map.of("level", 50), null)), null))
@@ -486,6 +486,32 @@ public class ToolLoopImplTest {
         List<ModelMessage> sent = model.requests.get(2).messages();
         assertThat(sent.subList(3, 5), is(List.of(new ModelMessage.Assistant("Turning it on.", "once more"),
                 new ModelMessage.ToolCalls(List.of(call)))));
+    }
+
+    @Test
+    public void thinkingOfAReplyThatIsNotStoredIsNotSentWithALaterReply() throws Exception {
+        model.reply(new ModelReply(null, List.of(new ModelToolCall("c1", "missing", Map.of(), null)), "use missing"))
+                .reply(new ModelReply(null, ask(" ").toolCalls(), "ask something"))
+                .reply(new ModelReply("Sorry", List.of(), null)).reply(new ModelReply("Hello", List.of(), null));
+
+        run("do something");
+        run("hi");
+
+        assertThat(model.requests.get(1).messages().get(1),
+                is(new ModelMessage.ToolCalls(List.of(new ModelToolCall("c1", "missing", Map.of(), null)),
+                        "use missing")));
+        assertThat(contents(), is(List.of("do something", "Sorry", "hi", "Hello")));
+        assertThat(model.requests.getLast().messages().get(1), is(new ModelMessage.Assistant("Sorry")));
+    }
+
+    @Test
+    public void thinkingIsStoredBeforeTheQuestion() throws Exception {
+        model.reply(new ModelReply(null, ask("Which room?").toolCalls(), "the room is missing"));
+
+        run("turn on the light");
+
+        assertThat(contents(), is(List.of("turn on the light", "the room is missing", "Which room?")));
+        assertThat(roles().get(1), is(ConversationRole.THINKING));
     }
 
     @Test
