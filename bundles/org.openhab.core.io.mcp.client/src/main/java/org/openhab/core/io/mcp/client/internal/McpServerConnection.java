@@ -219,6 +219,14 @@ class McpServerConnection {
     }
 
     /**
+     * Forgets the permissions that the server asked for, so that the next login asks for the default ones.
+     */
+    synchronized void forgetScopes() {
+        String resourceMetadata = McpOAuthDiscovery.Challenge.parse(challenge).resourceMetadata();
+        challenge = resourceMetadata == null ? null : "Bearer resource_metadata=\"" + resourceMetadata + "\"";
+    }
+
+    /**
      * Starts connecting to the server in the background.
      */
     synchronized void start() {

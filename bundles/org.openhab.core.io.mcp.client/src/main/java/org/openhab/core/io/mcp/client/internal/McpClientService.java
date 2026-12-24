@@ -283,6 +283,9 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
      */
     public ServerInfo finishLogin(@Nullable String code, @Nullable String state, @Nullable String iss,
             @Nullable String error, @Nullable String errorDescription) throws McpLoginException {
+        if (state != null && "invalid_scope".equals(error)) {
+            forgetScopes(oauth.pendingServer(state));
+        }
         McpOAuth.Login login = oauth.finishLogin(code, state, iss, error, errorDescription);
         synchronized (this) {
             McpServerConfig config = servers.get(login.serverId());
@@ -292,6 +295,14 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
             }
             restart(login.serverId());
             return info(config);
+        }
+    }
+
+    // The permissions a tool asked for cannot be granted, so the next login must not ask for them again.
+    private synchronized void forgetScopes(@Nullable String id) {
+        McpServerConnection connection = id == null ? null : connections.get(id);
+        if (connection != null) {
+            connection.forgetScopes();
         }
     }
 

@@ -110,6 +110,8 @@ public class McpClientServiceTest extends JavaTest {
     private volatile boolean down;
     // When set, the MCP server answers other Authorization headers with 401.
     private volatile @Nullable Predicate<String> acceptedAuthorization;
+    // When set, the MCP server answers with 403 because the token lacks this scope.
+    private volatile @Nullable String missingScope;
     private int port;
 
     @BeforeEach
@@ -139,6 +141,13 @@ public class McpClientServiceTest extends JavaTest {
                 httpResponse.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
                 httpResponse.setHeader("WWW-Authenticate", "Bearer resource_metadata=\""
                         + authorizationServer.resourceMetadataUrl() + "\", scope=\"tools\"");
+                return;
+            }
+            String missingScope = this.missingScope;
+            if (missingScope != null) {
+                httpResponse.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                httpResponse.setHeader("WWW-Authenticate", "Bearer error=\"insufficient_scope\", scope=\""
+                        + missingScope + "\", resource_metadata=\"" + authorizationServer.resourceMetadataUrl() + "\"");
                 return;
             }
             chain.doFilter(request, response);
@@ -657,6 +666,24 @@ public class McpClientServiceTest extends JavaTest {
         McpLoginException denied = assertThrows(McpLoginException.class, () -> service.finishLogin(null,
                 query.get("state"), authorizationServer.issuer(), "access_denied", "The user said no."));
         assertTrue(Objects.requireNonNull(denied.getMessage()).contains("The user said no."));
+    }
+
+    @Test
+    public void asksForTheDefaultScopesAfterTheOthersWereRefused() throws Exception {
+        acceptTokensFrom(1);
+        put("search", update(url(), true));
+        waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
+        finishLogin(query(service.startLogin("search", CALLBACK_URL)));
+        waitForAssert(() -> assertEquals(McpServerStatus.CONNECTED, info("search").status()));
+        missingScope = "admin";
+        waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
+
+        Map<String, String> query = query(service.startLogin("search", CALLBACK_URL));
+        assertTrue(Objects.requireNonNull(query.get("scope")).contains("admin"));
+        assertThrows(McpLoginException.class, () -> service.finishLogin(null, query.get("state"),
+                authorizationServer.issuer(), "invalid_scope", null));
+
+        assertEquals("tools profile", query(service.startLogin("search", CALLBACK_URL)).get("scope"));
     }
 
     @Test

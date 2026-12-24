@@ -152,6 +152,27 @@ public class McpOAuthTest {
         assertTrue(oauth.isLoggedIn(SERVER_ID));
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = { 403, 404 })
+    public void needsALoginWhenTheTokenEndpointRefusesTheRequest(int status) throws Exception {
+        McpOAuth.Tokens tokens = login();
+        authorizationServer.tokenAnswer = grantType -> new Answer(status, "{\"error\":\"invalid_grant\"}");
+
+        assertFalse(tokens.refreshAfterRefusal("at-1"));
+    }
+
+    @Test
+    public void needsALoginAfterALogoutDuringTheRefresh() throws Exception {
+        McpOAuth.Tokens tokens = login();
+        authorizationServer.tokenAnswer = grantType -> {
+            oauth.logout(SERVER_ID);
+            return null;
+        };
+
+        assertFalse(tokens.refreshAfterRefusal("at-1"));
+        assertFalse(oauth.isLoggedIn(SERVER_ID));
+    }
+
     @Test
     public void refreshesOnceForRequestsRefusedAtTheSameTime() throws Exception {
         McpOAuth.Tokens tokens = login();

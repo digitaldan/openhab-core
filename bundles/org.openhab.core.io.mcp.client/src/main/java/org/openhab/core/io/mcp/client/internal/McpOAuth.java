@@ -234,6 +234,17 @@ class McpOAuth {
     }
 
     /**
+     * Returns the server that a login in progress is for.
+     *
+     * @param state the state of the login
+     * @return the server id, or {@code null} if there is no such login
+     */
+    synchronized @Nullable String pendingServer(String state) {
+        PendingLogin login = pendingLogins.get(state);
+        return login == null ? null : login.serverId();
+    }
+
+    /**
      * Finishes a login with the parameters that the authorization server sent to the callback page.
      *
      * @param code the authorization code, or {@code null} if there is none
@@ -372,6 +383,9 @@ class McpOAuth {
                 throw new McpLoginRequiredException();
             } catch (OAuthHttpException e) {
                 logger.debug("Cannot refresh the token of MCP server '{}'", serverId, e);
+                if (isRefusal(e.getStatusCode())) {
+                    throw new McpLoginRequiredException();
+                }
                 throw new IOException(
                         "The authorization server did not refresh the access token (HTTP " + e.getStatusCode() + ").");
             } catch (OAuthException e) {
@@ -384,6 +398,12 @@ class McpOAuth {
                 logger.debug("Cannot refresh the token of MCP server '{}'", serverId, e);
                 // Without the cause, which would look as if the MCP server itself could not be reached.
                 throw new IOException("Cannot reach the authorization server to refresh the access token.");
+            } catch (RuntimeException e) {
+                // The OAuth client fails this way when it is closed while it waits for the answer.
+                if (service.isClosed()) {
+                    throw loginChanged(serverId);
+                }
+                throw e;
             }
         }
     }
@@ -394,6 +414,11 @@ class McpOAuth {
             throw new McpLoginRequiredException();
         }
         return new IOException("The login to the server has changed.");
+    }
+
+    // Asking again does not help after these, unlike after a timeout, an overload or an unreadable error.
+    private static boolean isRefusal(int statusCode) {
+        return statusCode > 400 && statusCode < 500 && statusCode != 408 && statusCode != 425 && statusCode != 429;
     }
 
     private static boolean hasUnknownLifetime(AccessTokenResponse response) {
