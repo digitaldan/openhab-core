@@ -70,6 +70,15 @@ class McpOAuthDiscovery {
         static final Challenge NONE = new Challenge(null, null, null);
 
         /**
+         * Returns whether the access token was refused because it lacks permissions.
+         *
+         * @return {@code true} if the token needs more scopes
+         */
+        boolean insufficientScope() {
+            return "insufficient_scope".equals(error);
+        }
+
+        /**
          * Reads the parameters of a {@code WWW-Authenticate} header. Unknown parameters are ignored.
          *
          * @param header the header value, or {@code null} if the response had none

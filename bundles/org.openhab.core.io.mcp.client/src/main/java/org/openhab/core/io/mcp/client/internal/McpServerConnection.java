@@ -65,6 +65,7 @@ import tools.jackson.databind.json.JsonMapper;
  * It sends the access token of the configuration or, without one, the OAuth access token of the server. When the
  * server refuses an OAuth token, the token is refreshed and the request sent once more. A server that still refuses,
  * or that wants a token when there is none, needs a login: the connection then waits for one instead of reconnecting.
+ * A tool call that the server forbids with 403 only fails that call.
  *
  * @author Dan Cunningham - Initial contribution
  */
@@ -154,7 +155,7 @@ class McpServerConnection {
     private boolean listingFailed;
     private boolean disposed;
     private volatile Status status = new Status(McpServerStatus.CONNECTING, null);
-    // The WWW-Authenticate header of the last 401 or 403 response.
+    // The WWW-Authenticate header for the next login.
     private volatile @Nullable String challenge;
 
     /**
@@ -207,7 +208,8 @@ class McpServerConnection {
     }
 
     /**
-     * Returns the {@code WWW-Authenticate} header of the last 401 or 403 response of the server.
+     * Returns the {@code WWW-Authenticate} header to log in with. This is the header of the last 401 or 403 response
+     * that asked for more permissions or, without one, of the last 401 or 403 response.
      *
      * @return the header, or {@code null} if there was none
      */
@@ -264,6 +266,10 @@ class McpServerConnection {
                     message == null || message.isBlank() ? "The MCP server returned an error." : message, e);
         } catch (RuntimeException e) {
             logger.debug("Calling tool '{}' of MCP server '{}' failed", name, getId(), e);
+            McpHttpClientTransportAuthorizationException refusal = refusal(e);
+            if (refusal != null && refusal.getResponseInfo().statusCode() == 403) {
+                throw new ToolException(forbiddenMessage(refusal), e);
+            }
             if (authorizationStatus(e) != null) {
                 // Handled like a lost connection, which must hold the work lock.
                 scheduler.execute(() -> {
@@ -275,6 +281,16 @@ class McpServerConnection {
             }
             throw new ToolException("The MCP server '" + getId() + "' did not answer.", e);
         }
+    }
+
+    private String forbiddenMessage(McpHttpClientTransportAuthorizationException refusal) {
+        if (!challenge(refusal).insufficientScope()) {
+            return "The MCP server '" + getId() + "' does not allow this tool call.";
+        } else if (config.token() != null) {
+            return "The MCP server '" + getId() + "' needs an access token with more permissions for this tool.";
+        }
+        return "The MCP server '" + getId()
+                + "' needs more permissions for this tool. Log in to it again to grant them.";
     }
 
     private synchronized @Nullable McpSyncClient currentClient() {
@@ -565,7 +581,7 @@ class McpServerConnection {
                             + "). Check the token, or remove it to log in with OAuth.");
                 } else if (code == 401) {
                     return new Status(McpServerStatus.LOGIN_REQUIRED, "Log in to use the server.");
-                } else if ("insufficient_scope".equals(McpOAuthDiscovery.Challenge.parse(challenge).error())) {
+                } else if (challenge(refusal).insufficientScope()) {
                     return new Status(McpServerStatus.LOGIN_REQUIRED,
                             "The server needs more permissions. Log in again to grant them.");
                 }
@@ -576,16 +592,45 @@ class McpServerConnection {
         return null;
     }
 
+    private static @Nullable McpHttpClientTransportAuthorizationException refusal(Throwable e) {
+        @Nullable
+        Throwable cause = e;
+        while (cause != null) {
+            if (cause instanceof McpHttpClientTransportAuthorizationException refusal) {
+                return refusal;
+            }
+            cause = cause.getCause();
+        }
+        return null;
+    }
+
+    // Read from the failure itself, as other requests may have been refused in the meantime.
+    private static McpOAuthDiscovery.Challenge challenge(McpHttpClientTransportAuthorizationException refusal) {
+        return McpOAuthDiscovery.Challenge.parse(challengeHeader(refusal.getResponseInfo()));
+    }
+
+    private static @Nullable String challengeHeader(HttpResponse.ResponseInfo response) {
+        return response.headers().firstValue("WWW-Authenticate").orElse(null);
+    }
+
     // Called by the transport on a 401 or 403 response; returns whether to send the request again.
     private boolean authorizationError(HttpRequestSnapshot request, HttpResponse.ResponseInfo response)
             throws IOException {
-        challenge = response.headers().firstValue("WWW-Authenticate").orElse(null);
+        keepChallenge(challengeHeader(response));
         McpOAuth.Tokens tokens = this.tokens;
         @Nullable
         String authorization = request.headers().firstValue("Authorization").orElse(null);
         return response.statusCode() == 401 && tokens != null && authorization != null
                 && authorization.startsWith(BEARER)
                 && tokens.refreshAfterRefusal(authorization.substring(BEARER.length()));
+    }
+
+    // A later refusal, e.g. of an expired token, must not hide which permissions are missing.
+    private synchronized void keepChallenge(@Nullable String header) {
+        if (header != null && (McpOAuthDiscovery.Challenge.parse(header).insufficientScope()
+                || !McpOAuthDiscovery.Challenge.parse(challenge).insufficientScope())) {
+            challenge = header;
+        }
     }
 
     // Callers hold the lock of this object.

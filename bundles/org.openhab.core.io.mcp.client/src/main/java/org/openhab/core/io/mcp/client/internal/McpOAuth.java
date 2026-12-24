@@ -24,6 +24,8 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -66,9 +68,10 @@ class McpOAuth {
      * @param resource the resource indicator the tokens were issued for, or {@code null} if the server has no tokens
      * @param registration the client registered for the server, or {@code null} if none was registered
      * @param registrationUnconfirmed whether a login with the registered client was started but did not finish
+     * @param scope the scopes granted by the last login, or {@code null} if they are not known
      */
     record McpOAuthRecord(@Nullable String resource, @Nullable Registration registration,
-            boolean registrationUnconfirmed) {
+            boolean registrationUnconfirmed, @Nullable String scope) {
     }
 
     /**
@@ -165,8 +168,8 @@ class McpOAuth {
      *
      * @param server the server
      * @param callbackUrl the address of the Main UI page that finishes the login
-     * @param challenge the {@code WWW-Authenticate} header of the last 401 or 403 response of the server, or
-     *            {@code null} if there was none
+     * @param challenge the {@code WWW-Authenticate} header of a 401 or 403 response of the server, or {@code null} if
+     *            there was none. If it asks for more permissions, the scopes of the last login are requested as well.
      * @return the URL to open in the browser
      * @throws McpLoginException if the login cannot be started; the message says why
      */
@@ -180,6 +183,11 @@ class McpOAuth {
         AuthorizationServer authorizationServer = discovery.authorizationServer(resource.authorizationServer(),
                 server.url());
         String scope = parsedChallenge.scope() != null ? parsedChallenge.scope() : resource.scope();
+        if (parsedChallenge.insufficientScope()) {
+            // The server may only name the scopes that are missing.
+            McpOAuthRecord record = records.get(server.id());
+            scope = union(record == null ? null : record.scope(), scope);
+        }
         Client client = client(server, authorizationServer, callbackUrl);
 
         String handle = LOGIN_HANDLE_PREFIX + server.id();
@@ -407,7 +415,8 @@ class McpOAuth {
         oauthFactory.deleteServiceAndAccessToken(HANDLE_PREFIX + serverId);
         McpOAuthRecord record = records.get(serverId);
         if (record != null) {
-            records.put(serverId, new McpOAuthRecord(null, record.registration(), record.registrationUnconfirmed()));
+            records.put(serverId,
+                    new McpOAuthRecord(null, record.registration(), record.registrationUnconfirmed(), null));
         }
     }
 
@@ -421,7 +430,7 @@ class McpOAuth {
         McpOAuthRecord record = records.get(serverId);
         logout(serverId);
         if (record != null) {
-            records.put(serverId, new McpOAuthRecord(null, record.registration(), true));
+            records.put(serverId, new McpOAuthRecord(null, record.registration(), true, record.scope()));
         }
         return true;
     }
@@ -479,7 +488,8 @@ class McpOAuth {
                 registration = discovery.register(authorizationServer, callbackUrl);
                 logger.debug("Registered client {} for MCP server '{}'", registration.clientId(), server.id());
             }
-            records.put(server.id(), new McpOAuthRecord(record == null ? null : record.resource(), registration, true));
+            records.put(server.id(), new McpOAuthRecord(record == null ? null : record.resource(), registration, true,
+                    record == null ? null : record.scope()));
             return new Client(registration.clientId(), registration.clientSecret(), callbackUrl,
                     registration.basicAuth(), false);
         }
@@ -506,9 +516,12 @@ class McpOAuth {
         }
         // Closed here, so that service() prepares a fresh one with the resource field.
         oauthFactory.ungetOAuthService(handle);
+        // The server only has to name the granted scopes if they differ from the requested ones.
+        String grantedScope = response.getScope();
         McpOAuthRecord record = records.get(login.serverId());
         records.put(login.serverId(),
-                new McpOAuthRecord(login.resource(), record == null ? null : record.registration(), false));
+                new McpOAuthRecord(login.resource(), record == null ? null : record.registration(), false,
+                        grantedScope == null || grantedScope.isBlank() ? login.scope() : grantedScope));
     }
 
     private synchronized @Nullable TokenService service(String serverId) {
@@ -549,6 +562,16 @@ class McpOAuth {
     private static String describe(OAuthResponseException e) {
         String description = e.getErrorDescription();
         return description.isBlank() ? e.getError() : description;
+    }
+
+    private static @Nullable String union(@Nullable String scopes, @Nullable String moreScopes) {
+        Set<String> union = new LinkedHashSet<>();
+        for (String text : new @Nullable String[] { scopes, moreScopes }) {
+            if (text != null && !text.isBlank()) {
+                union.addAll(List.of(text.strip().split("\\s+")));
+            }
+        }
+        return union.isEmpty() ? null : String.join(" ", union);
     }
 
     private static String encode(String text) {

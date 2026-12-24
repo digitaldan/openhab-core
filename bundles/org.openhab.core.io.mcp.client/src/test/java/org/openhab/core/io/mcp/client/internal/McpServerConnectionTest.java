@@ -22,6 +22,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -288,6 +289,30 @@ public class McpServerConnectionTest extends JavaTest {
         assertEquals(McpServerConnection.MAX_TOOL_PAGES, lastListedNames().size());
         assertEquals(1 + McpServerConnection.MAX_TOOL_PAGES, server.count("tools/list"));
         assertFalse(hasPendingTask());
+    }
+
+    @Test
+    public void forbiddenToolCallFailsOnlyThatCall() {
+        String challenge = "Bearer error=\"insufficient_scope\", scope=\"write\"";
+        server.setToolCall(name -> switch (name) {
+            case "write" -> new HttpStatus(403, challenge);
+            case "other" -> new HttpStatus(403, "Bearer error=\"access_denied\"");
+            default -> Map.of("content", List.of(Map.of("type", "text", "text", "hello")));
+        });
+        McpServerConnection connection = connect();
+        runNext();
+
+        ToolException write = assertThrows(ToolException.class, () -> connection.callTool("write", Map.of()));
+        ToolException other = assertThrows(ToolException.class, () -> connection.callTool("other", Map.of()));
+
+        assertTrue(Objects.requireNonNull(write.getMessage()).contains("needs more permissions"));
+        assertTrue(Objects.requireNonNull(other.getMessage()).contains("does not allow"));
+        assertEquals(challenge, connection.getChallenge());
+        assertDoesNotThrow(() -> connection.callTool("echo", Map.of()));
+        assertFalse(hasPendingTask());
+        verify(listener, never()).disconnected(any());
+        assertEquals(McpServerStatus.CONNECTED, connection.getStatus().status());
+        assertEquals(1, server.count("initialize"));
     }
 
     @Test

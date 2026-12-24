@@ -229,6 +229,24 @@ public class McpOAuthTest {
         assertEquals("at-2", newTokens.accessToken());
     }
 
+    @Test
+    public void asksForTheGrantedAndTheMissingScopes() throws Exception {
+        authorizationServer.grantedScope = "tools";
+        login();
+        String challenge = "Bearer error=\"insufficient_scope\", scope=\"write tools\"";
+
+        assertEquals("tools write", startLogin(challenge).get("scope"));
+
+        // The scopes are still known when the tokens have been revoked.
+        authorizationServer.refreshRefused = true;
+        assertFalse(Objects.requireNonNull(oauth.tokens(SERVER_ID)).refreshAfterRefusal("at-1"));
+        assertEquals("tools write", startLogin(challenge).get("scope"));
+        assertEquals("write", startLogin("Bearer scope=\"write\"").get("scope"));
+
+        oauth.logout(SERVER_ID);
+        assertEquals("write tools", startLogin(challenge).get("scope"));
+    }
+
     private McpOAuth.Tokens login() throws Exception {
         finishLogin(startLogin(null));
         return Objects.requireNonNull(oauth.tokens(SERVER_ID));
