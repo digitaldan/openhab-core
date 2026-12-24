@@ -1903,7 +1903,11 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
                     return new RuleRunResult(Outcome.NOT_RUN, Map.of(), null);
                 }
                 final RuleStatus ruleStatus = getRuleStatus(ruleUID);
-                if (ruleStatus != null && ruleStatus != RuleStatus.IDLE) {
+                if (ruleStatus == null) {
+                    logger.debug("Not executing rule '{}' because it was removed", ruleUID);
+                    return new RuleRunResult(Outcome.NOT_RUN, Map.of(), null);
+                }
+                if (ruleStatus != RuleStatus.IDLE) {
                     if (withResult) {
                         logger.debug("Failed to execute rule '{}' with status '{}'", ruleUID, ruleStatus.name());
                     } else {
@@ -1932,6 +1936,13 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
                         outcome = Outcome.STOPPED;
                     } else {
                         outcome = Outcome.COMPLETED;
+                    }
+                } else {
+                    // Disabling a rule holds this lock until the status has changed
+                    synchronized (RuleEngineImpl.this) {
+                        if (getRuleStatus(ruleUID) != RuleStatus.RUNNING) {
+                            outcome = Outcome.STOPPED;
+                        }
                     }
                 }
                 logger.debug("The rule '{}' was executed.", ruleUID);

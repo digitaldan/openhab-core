@@ -41,8 +41,8 @@ public record RuleRunResult(Outcome outcome, Map<String, @Nullable Object> conte
          */
         FAILED,
         /**
-         * The rule was stopped during the run, e.g. because it was disabled, updated or removed, so some of its actions
-         * did not run. The actions that ran did not fail.
+         * The rule was stopped during the run, e.g. because it was disabled, updated or removed, so some or all of its
+         * actions did not run. The actions that ran did not fail.
          */
         STOPPED,
         /** The rule did not run. It does not exist, is disabled or was not idle, or the rule engine has not started. */
