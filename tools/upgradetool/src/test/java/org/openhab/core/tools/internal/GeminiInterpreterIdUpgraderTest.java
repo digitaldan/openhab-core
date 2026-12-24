@@ -100,6 +100,17 @@ public class GeminiInterpreterIdUpgraderTest {
     }
 
     @Test
+    public void followsLinkedFolders(@TempDir Path linked) throws IOException {
+        write(linked.resolve("ai.things"), "Thing gemini:account:linked\n");
+        Files.createSymbolicLink(conf.resolve("things"), linked);
+
+        assertTrue(upgrader.execute(userdata, conf));
+
+        assertEquals("defaultHLI = gemini:linked\ndefaultSTT = whisper\n",
+                read(userdata.resolve("etc/org.openhab.voice.cfg")));
+    }
+
+    @Test
     public void changesNothingWithSeveralThings() throws IOException {
         managedThings("gemini:account:home");
         write(conf.resolve("yaml/things.yaml"), "things:\n  gemini:account:office:\n    label: Office\n");
