@@ -56,7 +56,8 @@ public interface ToolLoop {
      * @param context the interpreter context
      * @param locale the locale of the request
      * @param maxRounds the maximum number of requests to the model
-     * @return the answer or a question to the user, which is also added to the conversation
+     * @return the answer or a question to the user, with the text the model sent along with the question. Both are also
+     *         added to the conversation.
      * @throws UnrecoverableInterpretationException if a tool call failed and the conversation should end, if the
      *             conversation could not be updated, or if the model failed or {@code maxRounds} was reached after a
      *             tool may have changed something, so no other interpreter repeats the change

@@ -164,8 +164,13 @@ public class ToolLoopImpl implements ToolLoop {
             String question = canAsk ? question(reply.toolCalls()) : "";
             boolean onlyAsks = !question.isEmpty()
                     && reply.toolCalls().stream().allMatch(call -> ASK_USER.equals(call.name()));
+            if (onlyAsks) {
+                String textAndQuestion = join(text, question);
+                addMessage(conversation, thinking, ConversationRole.OPENHAB, textAndQuestion);
+                return InterpreterReply.question(textAndQuestion);
+            }
             boolean lastRound = round == maxRounds;
-            if (lastRound && !onlyAsks && !reply.toolCalls().isEmpty()) {
+            if (lastRound && !reply.toolCalls().isEmpty()) {
                 logger.debug("Not making the calls of the last round: {}",
                         reply.toolCalls().stream().map(ModelToolCall::name).toList());
             }
@@ -174,7 +179,7 @@ public class ToolLoopImpl implements ToolLoop {
                 addMessage(conversation, thinking, ConversationRole.OPENHAB, text);
                 return InterpreterReply.answer(text);
             }
-            if (lastRound && !onlyAsks) {
+            if (lastRound) {
                 break;
             }
             // some models also write the question as text
@@ -182,10 +187,6 @@ public class ToolLoopImpl implements ToolLoop {
                 addMessage(conversation, thinking, ConversationRole.OPENHAB, text);
                 messages.add(new ModelMessage.Assistant(text, thinking));
                 thinking = null;
-            }
-
-            if (onlyAsks) {
-                return ask(conversation, thinking, question);
             }
 
             messages.add(new ModelMessage.ToolCalls(reply.toolCalls(), thinking));
@@ -227,16 +228,18 @@ public class ToolLoopImpl implements ToolLoop {
                 if (outcome.status() == Outcome.Status.NEEDS_CONFIRMATION && !context.canReply()) {
                     String answer = confirmations.unavailable(outcome.text(), locale);
                     addMessage(conversation, ConversationRole.OPENHAB, answer);
-                    return InterpreterReply.answer(answer);
+                    return InterpreterReply.answer(join(text, answer));
                 }
                 if (outcome.status() == Outcome.Status.NEEDS_CONFIRMATION) {
-                    return confirmations.ask(conversation, new ToolConfirmations.Call(uid, arguments, toolContext),
-                            outcome.text(), locale);
+                    InterpreterReply confirmation = confirmations.ask(conversation,
+                            new ToolConfirmations.Call(uid, arguments, toolContext), outcome.text(), locale);
+                    return InterpreterReply.question(join(text, confirmation.text()));
                 }
             }
             // the model must see a failed call first, as the user would not learn about it from the question
             if (!question.isEmpty() && !failed) {
-                return ask(conversation, thinking, question);
+                addMessage(conversation, ConversationRole.OPENHAB, question);
+                return InterpreterReply.question(join(text, question));
             }
         }
         String message = text(locale, MODEL_NO_ANSWER).replace("<requests>", String.valueOf(maxRounds));
@@ -253,13 +256,14 @@ public class ToolLoopImpl implements ToolLoop {
     }
 
     /**
-     * Ends the request with a question. It is stored as a normal answer, so the reply of the user follows it in the
-     * history sent to the model.
+     * Adds a question or answer to the text the model sent with its calls, unless the text already contains it.
      */
-    private static InterpreterReply ask(Conversation conversation, @Nullable String thinking, String question)
-            throws UnrecoverableInterpretationException {
-        addMessage(conversation, thinking, ConversationRole.OPENHAB, question);
-        return InterpreterReply.question(question);
+    private static String join(String text, String addition) {
+        String trimmed = text.trim();
+        if (trimmed.isEmpty()) {
+            return addition;
+        }
+        return trimmed.contains(addition) ? trimmed : trimmed + "\n\n" + addition;
     }
 
     /**

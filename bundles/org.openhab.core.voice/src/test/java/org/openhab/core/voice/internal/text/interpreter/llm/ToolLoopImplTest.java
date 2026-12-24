@@ -599,12 +599,51 @@ public class ToolLoopImplTest {
         ModelToolCall call = new ModelToolCall("c2", "light", Map.of("level", 50), null);
         model.reply(new ModelReply("One moment.", List.of(question, call), null));
 
-        assertThat(reply("turn on the light"), is(InterpreterReply.question("The hallway too?")));
+        assertThat(reply("turn on the light"), is(InterpreterReply.question("One moment.\n\nThe hallway too?")));
 
         verify(executor).call(eq("light"), any(), any(), eq(false));
         assertThat(roles(), is(List.of(ConversationRole.USER, ConversationRole.OPENHAB, ConversationRole.TOOL_CALL,
                 ConversationRole.TOOL_RETURN, ConversationRole.OPENHAB)));
+        assertThat(contents().get(1), is("One moment."));
         assertThat(contents().getLast(), is("The hallway too?"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "I found a ceiling lamp and a desk lamp.",
+            "I found a ceiling lamp and a desk lamp.\n\nWhich one?" })
+    public void textSentWithAQuestionReachesTheUser(String text) throws Exception {
+        String expected = "I found a ceiling lamp and a desk lamp.\n\nWhich one?";
+        model.reply(new ModelReply(text, ask("Which one?").toolCalls(), "two lamps"))
+                .reply(new ModelReply("Done", List.of(), null));
+
+        assertThat(reply("turn on the light"), is(InterpreterReply.question(expected)));
+        assertThat(contents(), is(List.of("turn on the light", "two lamps", expected)));
+
+        run("the desk lamp");
+        assertThat(model.requests.get(1).messages().get(1), is(new ModelMessage.Assistant(expected, "two lamps")));
+    }
+
+    @Test
+    public void textSentWithACallToConfirmReachesTheUser() throws Exception {
+        model.reply(new ModelReply("The alarm is still on.", unlock("c1", Map.of("door", "front")).toolCalls(), null))
+                .reply(new ModelReply("The door is unlocked.", List.of(), null));
+
+        assertThat(reply("unlock the front door"),
+                is(InterpreterReply.question("The alarm is still on.\n\nShould I run Unlock (door: front)?")));
+        assertThat(contents().get(1), is("The alarm is still on."));
+        assertThat(contents().getLast(), is("Should I run Unlock (door: front)?"));
+
+        run("yes");
+        verify(executor).call(eq("unlock"), eq(Map.of("door", "front")), any(), eq(true));
+    }
+
+    @Test
+    public void textSentWithACallThatCannotBeConfirmedReachesTheUser() throws Exception {
+        model.reply(new ModelReply("The alarm is still on.", unlock("c1", Map.of()).toolCalls(), null));
+
+        assertThat(run("unlock the door", 5, CALLER, false),
+                is("The alarm is still on.\n\nUnlock needs your confirmation, which this request can't give."));
+        assertThat(contents().getLast(), is("Unlock needs your confirmation, which this request can't give."));
     }
 
     @Test
