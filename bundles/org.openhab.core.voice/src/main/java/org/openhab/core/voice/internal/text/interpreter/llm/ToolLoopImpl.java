@@ -367,8 +367,11 @@ public class ToolLoopImpl implements ToolLoop {
     }
 
     private static boolean hasChanged(Tool tool, Outcome outcome) {
-        return (outcome.status() == Outcome.Status.DONE || outcome.status() == Outcome.Status.TIMED_OUT)
-                && tool.getEffect() != ToolEffect.READ;
+        return tool.getEffect() != ToolEffect.READ && switch (outcome.status()) {
+            // a failed call may have done a part of its work
+            case DONE, FAILED, TIMED_OUT, STOPPED -> true;
+            case INVALID_INPUT, DECLINED, NEEDS_CONFIRMATION, NOT_FOUND -> false;
+        };
     }
 
     private static int addMessage(Conversation conversation, ConversationRole role, String content)

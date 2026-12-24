@@ -423,8 +423,9 @@ public class ToolLoopImplTest {
 
     @ParameterizedTest
     @CsvSource({ "CHANGE,DONE,true", "CHANGE,TIMED_OUT,true", "RISKY,DONE,true", "READ,DONE,false",
-            "CHANGE,FAILED,false", "CHANGE,INVALID_INPUT,false" })
-    public void modelFailureAfterAToolCallIsUnrecoverableIfTheToolChangedSomething(ToolEffect effect, Status status,
+            "CHANGE,FAILED,true", "RISKY,FAILED,true", "READ,FAILED,false", "CHANGE,INVALID_INPUT,false",
+            "CHANGE,DECLINED,false", "CHANGE,NOT_FOUND,false" })
+    public void modelFailureAfterAToolCallIsUnrecoverableIfTheToolMayHaveChangedSomething(ToolEffect effect, Status status,
             boolean unrecoverable) {
         when(light.getEffect()).thenReturn(effect);
         when(executor.call(eq("light"), any(), any(), anyBoolean())).thenReturn(new Outcome(status, "result"));

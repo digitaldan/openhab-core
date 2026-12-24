@@ -57,9 +57,9 @@ public interface ToolLoop {
      * @return the answer or a question to the user, which is also added to the conversation
      * @throws UnrecoverableInterpretationException if a tool call failed and the conversation should end, if the
      *             conversation could not be updated, or if the model failed or {@code maxRounds} was reached after a
-     *             tool changed something, so no other interpreter repeats the change
-     * @throws InterpretationException if the model failed or {@code maxRounds} was reached before a tool changed
-     *             something, so the next interpreter can try
+     *             tool may have changed something, so no other interpreter repeats the change
+     * @throws InterpretationException if the model failed or {@code maxRounds} was reached before a tool may
+     *             have changed something, so the next interpreter can try
      */
     InterpreterReply run(ChatModel model, InterpreterContext context, Locale locale, int maxRounds)
             throws InterpretationException;
