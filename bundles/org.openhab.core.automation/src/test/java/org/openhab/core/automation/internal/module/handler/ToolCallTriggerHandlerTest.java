@@ -269,7 +269,8 @@ public class ToolCallTriggerHandlerTest {
         assertFalse(e instanceof ToolDeclinedException);
         assertFalse(e.isUnrecoverable());
         assertSame(error, e.getCause());
-        assertEquals("Rule 'Play radio' failed.", e.getMessage());
+        assertEquals("Rule 'Play radio' failed. Some of its actions may already have run, so do not simply repeat the "
+                + "call.", e.getMessage());
     }
 
     @Test
@@ -283,7 +284,8 @@ public class ToolCallTriggerHandlerTest {
         ToolException e = assertThrows(ToolException.class, () -> tool.call(Map.of(), MODEL_CONTEXT));
 
         assertFalse(e instanceof ToolDeclinedException);
-        assertEquals("Rule 'Play radio' was stopped before it finished.", e.getMessage());
+        assertEquals("Rule 'Play radio' was stopped before it finished. Some of its actions may already have run, so "
+                + "do not simply repeat the call.", e.getMessage());
     }
 
     @SuppressWarnings("unchecked")

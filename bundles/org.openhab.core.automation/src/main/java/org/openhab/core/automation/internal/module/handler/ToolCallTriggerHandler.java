@@ -69,6 +69,8 @@ public class ToolCallTriggerHandler extends BaseTriggerModuleHandler {
     static final String OUT_LOCATION = "location";
 
     static final String DEFAULT_REPLY = "Done.";
+    // A model would otherwise tend to call the tool again, which would repeat the actions that did run.
+    private static final String DO_NOT_REPEAT = " Some of its actions may already have run, so do not simply repeat the call.";
 
     // Scripts get ctx and ruleUID as variables, and an input with the same name would replace them.
     private static final Set<String> RESERVED_INPUT_NAMES = Set.of(OUT_TOOL_CALL, "ctx", "ruleUID");
@@ -151,7 +153,7 @@ public class ToolCallTriggerHandler extends BaseTriggerModuleHandler {
             throw failure(label, result.error());
         }
         if (result.outcome() == RuleRunResult.Outcome.STOPPED) {
-            throw new ToolException("Rule '" + label + "' was stopped before it finished.");
+            throw new ToolException("Rule '" + label + "' was stopped before it finished." + DO_NOT_REPEAT);
         }
         if (call.isDeclined() || result.outcome() != RuleRunResult.Outcome.COMPLETED) {
             throw new ToolDeclinedException("Rule '" + label + "' declined the request.");
@@ -193,7 +195,7 @@ public class ToolCallTriggerHandler extends BaseTriggerModuleHandler {
     }
 
     private static ToolException failure(String label, @Nullable Throwable cause) {
-        String message = "Rule '" + label + "' failed.";
+        String message = "Rule '" + label + "' failed." + DO_NOT_REPEAT;
         return cause != null ? new ToolException(message, cause) : new ToolException(message);
     }
 
