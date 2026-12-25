@@ -27,6 +27,7 @@ import org.openhab.core.automation.RuleStatus;
 import org.openhab.core.automation.RuleStatusInfo;
 import org.openhab.core.automation.Visibility;
 import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolEffect;
 import org.openhab.core.tool.ToolException;
@@ -78,8 +79,8 @@ public class RuleListTool implements Tool {
     }
 
     @Override
-    public boolean isAdminOnly() {
-        return true;
+    public ToolAccess getAccess() {
+        return ToolAccess.FULL;
     }
 
     @Override

@@ -60,7 +60,7 @@ public class ItemCommandToolTest {
         when(itemRegistry.getItem(ITEM_NAME)).thenReturn(item);
         when(item.getName()).thenReturn(ITEM_NAME);
         when(item.getAcceptedCommandTypes()).thenReturn(List.of(OnOffType.class));
-        when(itemPermissionResolver.getPermission(item)).thenReturn(ItemPermission.READ_WRITE);
+        when(itemPermissionResolver.getPermission(item, CONTEXT.caller())).thenReturn(ItemPermission.READ_WRITE);
 
         tool = new ItemCommandTool(itemRegistry, itemPermissionResolver, eventPublisher);
     }
@@ -90,7 +90,7 @@ public class ItemCommandToolTest {
 
     @Test
     public void callThrowsLTEOnNotAccessible() {
-        when(itemPermissionResolver.getPermission(item)).thenReturn(ItemPermission.NO_ACCESS);
+        when(itemPermissionResolver.getPermission(item, CONTEXT.caller())).thenReturn(ItemPermission.NO_ACCESS);
         ToolException exception = assertThrows(ToolException.class,
                 () -> tool.call(Map.of("itemName", ITEM_NAME, "command", "ON"), CONTEXT));
         String message = exception.getMessage();
@@ -101,7 +101,7 @@ public class ItemCommandToolTest {
 
     @Test
     public void callThrowsLTEOnReadOnly() {
-        when(itemPermissionResolver.getPermission(item)).thenReturn(ItemPermission.READ_ONLY);
+        when(itemPermissionResolver.getPermission(item, CONTEXT.caller())).thenReturn(ItemPermission.READ_ONLY);
         UnrecoverableToolException exception = assertThrows(UnrecoverableToolException.class,
                 () -> tool.call(Map.of("itemName", ITEM_NAME, "command", "ON"), CONTEXT));
         String message = exception.getMessage();

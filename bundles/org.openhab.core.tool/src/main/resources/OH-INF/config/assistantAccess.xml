@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<config-description:config-descriptions
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:config-description="https://openhab.org/schemas/config-description/v1.0.0"
+	xsi:schemaLocation="https://openhab.org/schemas/config-description/v1.0.0
+		https://openhab.org/schemas/config-description-1.0.0.xsd">
+
+	<config-description uri="system:assistantaccess">
+		<parameter name="fullAccess" type="boolean">
+			<label>Full Access</label>
+			<description>Lets AI models, voice commands and MCP clients of an administrator do anything an administrator can,
+				e.g. use the REST API, run scripts, change rules and call Thing actions. Item permissions do not apply to them. When
+				it is off, they can only use the Items, rules and MCP servers that are shared.</description>
+			<default>false</default>
+		</parameter>
+	</config-description>
+
+</config-description:config-descriptions>

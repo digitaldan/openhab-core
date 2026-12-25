@@ -42,6 +42,7 @@ import org.openhab.core.thing.ThingUID;
 import org.openhab.core.thing.binding.ThingActions;
 import org.openhab.core.thing.binding.ThingHandler;
 import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolEffect;
 import org.openhab.core.tool.ToolException;
@@ -78,10 +79,9 @@ class ThingActionTool implements Tool {
     private final ModuleTypeI18nService moduleTypeI18nService;
     private final LocaleProvider localeProvider;
     private final ActionInputsHelper actionInputsHelper;
-    private final boolean adminOnly;
 
     /**
-     * Creates a tool for an action of a Thing. The tool is admin only, see {@link #withAdminOnly(boolean)}.
+     * Creates a tool for an action of a Thing.
      *
      * @param actions the actions of the Thing
      * @param thingUID the UID of the Thing
@@ -106,31 +106,6 @@ class ThingActionTool implements Tool {
         this.actionInputsHelper = actionInputsHelper;
         Action action = ModuleBuilder.createAction().withId(uid).withTypeUID(actionType.getUID()).build();
         this.actionHandler = new AnnotationActionHandler(action, actionType, method, actions, actionInputsHelper);
-        this.adminOnly = true;
-    }
-
-    private ThingActionTool(ThingActionTool tool, boolean adminOnly) {
-        this.uid = tool.uid;
-        this.actions = tool.actions;
-        this.thingUID = tool.thingUID;
-        this.actionType = tool.actionType;
-        this.inputMappings = tool.inputMappings;
-        this.tags = tool.tags;
-        this.actionHandler = tool.actionHandler;
-        this.moduleTypeI18nService = tool.moduleTypeI18nService;
-        this.localeProvider = tool.localeProvider;
-        this.actionInputsHelper = tool.actionInputsHelper;
-        this.adminOnly = adminOnly;
-    }
-
-    /**
-     * Returns the tool with the given admin only setting: this tool if it already has it, otherwise a copy.
-     *
-     * @param adminOnly whether only administrators can call the tool
-     * @return the tool
-     */
-    ThingActionTool withAdminOnly(boolean adminOnly) {
-        return adminOnly == this.adminOnly ? this : new ThingActionTool(this, adminOnly);
     }
 
     /**
@@ -229,8 +204,9 @@ class ThingActionTool implements Tool {
     }
 
     @Override
-    public boolean isAdminOnly() {
-        return adminOnly;
+    public ToolAccess getAccess() {
+        // Actions talk to the device directly, so Item permissions cannot restrict them.
+        return ToolAccess.FULL;
     }
 
     @Override

@@ -52,6 +52,7 @@ import org.openhab.core.thing.ThingTypeUID;
 import org.openhab.core.thing.binding.ThingHandler;
 import org.openhab.core.thing.binding.builder.ThingBuilder;
 import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolEffect;
 import org.openhab.core.tool.ToolInput;
 import org.openhab.core.tool.ToolInputType;
@@ -136,23 +137,14 @@ public class ThingActionToolProviderTest {
     }
 
     @Test
-    public void toolsAreAdminOnlyUnlessTheirThingIsListed() {
+    public void toolsAlwaysNeedFullAccess() {
         provider.addThingActions(actions1);
         provider.activate(Map.of("enabled", true));
-        assertThat(provider.getAll(), hasSize(5));
-        assertTrue(provider.getAll().stream().allMatch(Tool::isAdminOnly));
+        assertTrue(provider.getAll().stream().allMatch(tool -> tool.getAccess() == ToolAccess.FULL));
 
         provider.modified(Map.of("enabled", true, "things", List.of(THING1)));
         assertThat(provider.getAll(), hasSize(5));
-        assertTrue(provider.getAll().stream().noneMatch(Tool::isAdminOnly));
-        verify(listenerMock, times(5)).updated(eq(provider), any(Tool.class), any(Tool.class));
-
-        provider.addThingActions(actions2);
-        assertTrue(provider.getAll().stream().noneMatch(Tool::isAdminOnly));
-
-        provider.modified(Map.of("enabled", true));
-        assertThat(provider.getAll(), hasSize(10));
-        assertTrue(provider.getAll().stream().allMatch(Tool::isAdminOnly));
+        assertTrue(provider.getAll().stream().allMatch(tool -> tool.getAccess() == ToolAccess.FULL));
     }
 
     @Test
@@ -187,7 +179,6 @@ public class ThingActionToolProviderTest {
         assertTrue(uid.startsWith("thing-action:binding:thing-type:thing1:test.reboot#"));
         assertEquals(Set.of("thing-action", "binding"), tool.getTags());
         assertEquals(ToolEffect.CHANGE, tool.getEffect());
-        assertTrue(tool.isAdminOnly());
         assertEquals("Reboot (Speaker)", tool.getLabel(null));
         assertEquals("Reboot\nThing: Speaker (" + THING1 + ")", tool.getDescription(null));
     }

@@ -29,6 +29,7 @@ import org.openhab.core.thing.ThingStatusDetail;
 import org.openhab.core.thing.ThingStatusInfo;
 import org.openhab.core.thing.i18n.ThingStatusInfoI18nLocalizationService;
 import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolEffect;
 import org.openhab.core.tool.ToolException;
@@ -84,8 +85,8 @@ public class ThingStatusTool implements Tool {
     }
 
     @Override
-    public boolean isAdminOnly() {
-        return true;
+    public ToolAccess getAccess() {
+        return ToolAccess.FULL;
     }
 
     @Override

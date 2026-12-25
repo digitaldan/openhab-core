@@ -27,6 +27,8 @@ import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.items.Metadata;
 import org.openhab.core.items.MetadataKey;
 import org.openhab.core.items.MetadataRegistry;
+import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolPermissions;
 import org.openhab.core.voice.internal.VoiceConfigurationConstants;
 import org.openhab.core.voice.security.ItemPermission;
 import org.openhab.core.voice.security.ItemPermissionResolver;
@@ -50,6 +52,7 @@ public class ItemPermissionResolverImpl implements ItemPermissionResolver {
 
     private final ItemRegistry itemRegistry;
     private final MetadataRegistry metadataRegistry;
+    private final ToolPermissions toolPermissions;
 
     private final Set<Runnable> listeners = ConcurrentHashMap.newKeySet();
 
@@ -97,8 +100,10 @@ public class ItemPermissionResolverImpl implements ItemPermissionResolver {
 
     @Activate
     public ItemPermissionResolverImpl(final @Reference ItemRegistry itemRegistry,
-            final @Reference MetadataRegistry metadataRegistry, Map<String, Object> config) {
+            final @Reference MetadataRegistry metadataRegistry, final @Reference ToolPermissions toolPermissions,
+            Map<String, Object> config) {
         this.itemRegistry = itemRegistry;
+        this.toolPermissions = toolPermissions;
         this.metadataRegistry = metadataRegistry;
         this.itemRegistry.addRegistryChangeListener(itemRegistryChangeListener);
         this.metadataRegistry.addRegistryChangeListener(voiceSystemMetadataChangeListener);
@@ -155,6 +160,19 @@ public class ItemPermissionResolverImpl implements ItemPermissionResolver {
     @Override
     public ItemPermission getPermission(Item item) {
         return getItemPermissionDetails(item).permission();
+    }
+
+    @Override
+    public ItemPermission getPermission(Item item, ToolCaller caller) {
+        if (!toolPermissions.hasAccess(caller)) {
+            return ItemPermission.NO_ACCESS;
+        }
+        return toolPermissions.hasFullAccess(caller) ? ItemPermission.READ_WRITE : getPermission(item);
+    }
+
+    @Override
+    public boolean isAccessible(Item item, ToolCaller caller) {
+        return toolPermissions.hasAccess(caller) && (toolPermissions.hasFullAccess(caller) || isAccessible(item));
     }
 
     @Override

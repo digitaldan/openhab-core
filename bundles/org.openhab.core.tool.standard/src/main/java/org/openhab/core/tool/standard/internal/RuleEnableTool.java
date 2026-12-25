@@ -22,6 +22,7 @@ import org.openhab.core.automation.Rule;
 import org.openhab.core.automation.RuleManager;
 import org.openhab.core.automation.RuleRegistry;
 import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolException;
 import org.openhab.core.tool.ToolInput;
@@ -66,8 +67,8 @@ public class RuleEnableTool implements Tool {
     }
 
     @Override
-    public boolean isAdminOnly() {
-        return true;
+    public ToolAccess getAccess() {
+        return ToolAccess.FULL;
     }
 
     @Override

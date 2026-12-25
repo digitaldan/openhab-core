@@ -74,8 +74,8 @@ public class FindItemsToolTest {
         when(itemRegistry.getItems()).thenReturn(items);
         when(itemRegistry.get(any())).thenAnswer(invocation -> items.stream()
                 .filter(item -> item.getName().equals(invocation.getArgument(0))).findFirst().orElse(null));
-        when(itemPermissionResolver.getPermission(any())).thenReturn(ItemPermission.READ_WRITE);
-        when(itemPermissionResolver.isAccessible(any())).thenCallRealMethod();
+        when(itemPermissionResolver.getPermission(any(), any())).thenReturn(ItemPermission.READ_WRITE);
+        when(itemPermissionResolver.isAccessible(any(), any())).thenCallRealMethod();
         when(timeZoneProvider.getTimeZone()).thenReturn(ZoneId.systemDefault());
 
         tool = new FindItemsTool(itemRegistry, itemPermissionResolver, metadataRegistry, timeZoneProvider);
@@ -116,7 +116,8 @@ public class FindItemsToolTest {
     @Test
     public void itemsWithoutAccessAreNotReturned() throws ToolException {
         add(new SwitchItem("Alarm_Arm"), "Alarm");
-        when(itemPermissionResolver.getPermission(items.getFirst())).thenReturn(ItemPermission.NO_ACCESS);
+        when(itemPermissionResolver.getPermission(items.getFirst(), CONTEXT.caller()))
+                .thenReturn(ItemPermission.NO_ACCESS);
 
         String result = tool.call(Map.of("query", "alarm"), CONTEXT);
 
@@ -127,7 +128,7 @@ public class FindItemsToolTest {
     public void parentsWithoutAccessAreNotShownOrSearched() throws ToolException {
         GroupItem room = add(new GroupItem("Secret_Room"), "Secret Room");
         add(new SwitchItem("Desk_Lamp"), "Lamp", "Secret_Room");
-        when(itemPermissionResolver.getPermission(room)).thenReturn(ItemPermission.NO_ACCESS);
+        when(itemPermissionResolver.getPermission(room, CONTEXT.caller())).thenReturn(ItemPermission.NO_ACCESS);
 
         String result = tool.call(Map.of("query", "lamp"), CONTEXT);
 
@@ -140,7 +141,7 @@ public class FindItemsToolTest {
     public void readOnlyItemsAreMarked() throws ToolException {
         SwitchItem pump = add(new SwitchItem("Pool_Pump"), "Pool Pump");
         pump.setState(OnOffType.ON);
-        when(itemPermissionResolver.getPermission(pump)).thenReturn(ItemPermission.READ_ONLY);
+        when(itemPermissionResolver.getPermission(pump, CONTEXT.caller())).thenReturn(ItemPermission.READ_ONLY);
 
         String result = tool.call(Map.of("query", "pool"), CONTEXT);
 

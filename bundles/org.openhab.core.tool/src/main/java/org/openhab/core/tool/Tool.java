@@ -89,12 +89,13 @@ public interface Tool extends Identifiable<String> {
     }
 
     /**
-     * Returns whether the tool can only be called by administrators.
+     * Returns the access a caller needs to use the tool. Defaults to {@link ToolAccess#FULL}, so a tool is only offered
+     * to every user if it says so.
      *
-     * @return {@code true} if the tool is admin only
+     * @return the access
      */
-    default boolean isAdminOnly() {
-        return false;
+    default ToolAccess getAccess() {
+        return ToolAccess.FULL;
     }
 
     /**

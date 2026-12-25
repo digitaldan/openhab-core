@@ -32,6 +32,7 @@ import org.openhab.core.thing.ThingStatusDetail;
 import org.openhab.core.thing.ThingStatusInfo;
 import org.openhab.core.thing.ThingUID;
 import org.openhab.core.thing.i18n.ThingStatusInfoI18nLocalizationService;
+import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolException;
@@ -63,8 +64,8 @@ public class ThingStatusToolTest {
     }
 
     @Test
-    public void isAdminOnly() {
-        assertTrue(tool.isAdminOnly());
+    public void needsFullAccess() {
+        assertEquals(ToolAccess.FULL, tool.getAccess());
     }
 
     @Test

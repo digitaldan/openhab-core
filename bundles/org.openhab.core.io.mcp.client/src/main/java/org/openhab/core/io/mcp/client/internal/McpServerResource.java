@@ -122,7 +122,7 @@ public class McpServerResource implements RESTResource {
             return JSONResponse.createErrorResponse(Status.BAD_REQUEST, "The URL is missing.");
         }
         try {
-            ServerInfo server = service.putServer(id, new ServerUpdate(url, update.enabled, update.adminOnly,
+            ServerInfo server = service.putServer(id, new ServerUpdate(url, update.enabled, update.shared,
                     update.alwaysConfirm, update.clientId, update.token, update.clientSecret));
             return Response.ok(toDTO(server)).build();
         } catch (IllegalArgumentException e) {
@@ -205,7 +205,7 @@ public class McpServerResource implements RESTResource {
         dto.id = config.id();
         dto.url = config.url().toString();
         dto.enabled = config.enabled();
-        dto.adminOnly = config.adminOnly();
+        dto.shared = config.shared();
         dto.alwaysConfirm = config.alwaysConfirm();
         dto.clientId = config.clientId();
         dto.tokenSet = config.token() != null;

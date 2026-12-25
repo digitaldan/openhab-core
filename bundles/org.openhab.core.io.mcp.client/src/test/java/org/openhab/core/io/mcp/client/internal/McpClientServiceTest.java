@@ -54,6 +54,7 @@ import org.openhab.core.storage.StorageService;
 import org.openhab.core.test.java.JavaTest;
 import org.openhab.core.test.storage.VolatileStorageService;
 import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolEffect;
@@ -190,7 +191,7 @@ public class McpClientServiceTest extends JavaTest {
         Tool echo = tool("mcp:search:echo");
         assertEquals(ToolEffect.READ, echo.getEffect());
         assertEquals(Set.of("external", "mcp:search"), echo.getTags());
-        assertFalse(echo.isAdminOnly());
+        assertEquals(ToolAccess.FULL, echo.getAccess());
         assertEquals("hello", echo.call(Map.of("text", "hello"), CONTEXT));
         Tool fail = tool("mcp:search:fail");
         assertEquals(ToolEffect.RISKY, fail.getEffect());
@@ -211,10 +212,10 @@ public class McpClientServiceTest extends JavaTest {
 
         waitForAssert(() -> assertEquals(4, uids().size()));
         Tool search = tool("mcp:search:echo");
-        assertTrue(search.isAdminOnly());
+        assertEquals(ToolAccess.LIMITED, search.getAccess());
         assertEquals(ToolEffect.READ, search.getEffect());
         Tool other = tool("mcp:other:echo");
-        assertFalse(other.isAdminOnly());
+        assertEquals(ToolAccess.FULL, other.getAccess());
         assertEquals(ToolEffect.RISKY, other.getEffect());
     }
 

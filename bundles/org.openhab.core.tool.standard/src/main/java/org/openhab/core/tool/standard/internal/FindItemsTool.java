@@ -48,6 +48,8 @@ import org.openhab.core.semantics.Equipment;
 import org.openhab.core.semantics.SemanticTags;
 import org.openhab.core.semantics.Tag;
 import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolAccess;
+import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolEffect;
 import org.openhab.core.tool.ToolException;
@@ -135,6 +137,11 @@ public class FindItemsTool implements Tool {
     }
 
     @Override
+    public ToolAccess getAccess() {
+        return ToolAccess.LIMITED;
+    }
+
+    @Override
     public ToolEffect getEffect() {
         return ToolEffect.READ;
     }
@@ -162,6 +169,7 @@ public class FindItemsTool implements Tool {
     public String call(Map<String, Object> params, ToolContext toolContext) throws ToolException {
         @Nullable
         Locale locale = toolContext.locale();
+        ToolCaller caller = toolContext.caller();
         String query = text(params, "query");
         String type = text(params, "type");
         String tag = text(params, "tag");
@@ -182,11 +190,11 @@ public class FindItemsTool implements Tool {
 
         List<Candidate> candidates = new ArrayList<>();
         for (Item item : itemRegistry.getItems()) {
-            if (!itemPermissionResolver.isAccessible(item) || !matchesType(item, type)
+            if (!itemPermissionResolver.isAccessible(item, caller) || !matchesType(item, type)
                     || !matchesState(item, state, type)) {
                 continue;
             }
-            List<Item> parents = parents(item);
+            List<Item> parents = parents(item, caller);
             if (matchesTag(item, parents, tag) && matchesLocation(parents, location)) {
                 candidates.add(candidate(item, parents));
             }
@@ -205,7 +213,7 @@ public class FindItemsTool implements Tool {
         for (Match match : matches.subList(0, Math.min(limit, matches.size()))) {
             Item item = match.candidate().item();
             result.append("- ").append(item.getName()).append(" (").append(item.getType());
-            if (itemPermissionResolver.getPermission(item) == ItemPermission.READ_ONLY) {
+            if (itemPermissionResolver.getPermission(item, caller) == ItemPermission.READ_ONLY) {
                 result.append(", read-only");
             }
             result.append(")");
@@ -401,7 +409,7 @@ public class FindItemsTool implements Tool {
     /**
      * Collects the item's accessible semantic parents and groups, closest first.
      */
-    private List<Item> parents(Item item) {
+    private List<Item> parents(Item item, ToolCaller caller) {
         Set<String> visited = new LinkedHashSet<>();
         visited.add(item.getName());
         List<Item> parents = new ArrayList<>();
@@ -414,7 +422,7 @@ public class FindItemsTool implements Tool {
                         continue;
                     }
                     Item parent = itemRegistry.get(parentName);
-                    if (parent != null && itemPermissionResolver.isAccessible(parent)) {
+                    if (parent != null && itemPermissionResolver.isAccessible(parent, caller)) {
                         nextLayer.add(parent);
                     }
                 }

@@ -38,6 +38,9 @@ import org.openhab.core.items.Metadata;
 import org.openhab.core.items.MetadataKey;
 import org.openhab.core.items.MetadataRegistry;
 import org.openhab.core.library.items.SwitchItem;
+import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolPermissions;
+import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.internal.VoiceConfigurationConstants;
 import org.openhab.core.voice.security.ItemPermission;
 import org.openhab.core.voice.security.ItemPermissionResolver;
@@ -53,13 +56,14 @@ import org.openhab.core.voice.security.ItemPermissionResolver.ItemPermissionDeta
 public class ItemPermissionResolverImplTest {
     private @Mock @NonNullByDefault({}) ItemRegistry itemRegistry;
     private @Mock @NonNullByDefault({}) MetadataRegistry metadataRegistry;
+    private @Mock @NonNullByDefault({}) ToolPermissions toolPermissions;
 
     private @NonNullByDefault({}) ItemPermissionResolverImpl itemAccessResolver;
     private SwitchItem item = new SwitchItem("TestItem");
 
     @BeforeEach
     public void setUp() {
-        itemAccessResolver = new ItemPermissionResolverImpl(itemRegistry, metadataRegistry,
+        itemAccessResolver = new ItemPermissionResolverImpl(itemRegistry, metadataRegistry, toolPermissions,
                 Map.of(VoiceConfigurationConstants.CONFIG_IMPLICIT_ITEM_PERMISSION,
                         VoiceConfigurationConstants.DEFAULT_IMPLICIT_ITEM_ACCESS.name()));
         item = new SwitchItem("TestItem");
@@ -69,6 +73,28 @@ public class ItemPermissionResolverImplTest {
     public void tearDown() {
         itemAccessResolver.dispose();
         itemAccessResolver = null;
+    }
+
+    @Test
+    public void fullAccessIgnoresPermissions() {
+        ToolCaller caller = ToolCaller.anonymous(ToolSource.MODEL, null);
+        when(toolPermissions.hasAccess(caller)).thenReturn(true);
+        stubMetadata(item.getName(), ItemPermission.NO_ACCESS);
+
+        assertEquals(ItemPermission.NO_ACCESS, itemAccessResolver.getPermission(item, caller));
+        assertFalse(itemAccessResolver.isAccessible(item, caller));
+
+        when(toolPermissions.hasFullAccess(caller)).thenReturn(true);
+        assertEquals(ItemPermission.READ_WRITE, itemAccessResolver.getPermission(item, caller));
+        assertTrue(itemAccessResolver.isAccessible(item, caller));
+    }
+
+    @Test
+    public void callersWithoutAccessCannotUseSharedItems() {
+        ToolCaller caller = ToolCaller.anonymous(ToolSource.MODEL, null);
+
+        assertEquals(ItemPermission.NO_ACCESS, itemAccessResolver.getPermission(item, caller));
+        assertFalse(itemAccessResolver.isAccessible(item, caller));
     }
 
     @Test

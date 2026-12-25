@@ -21,6 +21,8 @@ import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolAccess;
+import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolException;
 import org.openhab.core.tool.ToolInput;
@@ -77,18 +79,24 @@ public class ScheduleCancelTool implements Tool {
     }
 
     @Override
+    public ToolAccess getAccess() {
+        return ToolAccess.LIMITED;
+    }
+
+    @Override
     public String call(Map<String, Object> params, ToolContext context) throws ToolException {
         String id = String.valueOf(params.get("id")).trim();
         for (Schedule schedule : schedules.getAll()) {
-            if (schedule.uid().equals(id) && canCommand(schedule.itemName()) && schedules.remove(id)) {
+            if (schedule.uid().equals(id) && canCommand(schedule.itemName(), context.caller())
+                    && schedules.remove(id)) {
                 return "Cancelled command '" + schedule.command() + "' for item '" + schedule.itemName() + "'.";
             }
         }
         throw new ToolException("There is no scheduled command with the ID '" + id + "'");
     }
 
-    private boolean canCommand(String itemName) {
+    private boolean canCommand(String itemName, ToolCaller caller) {
         Item item = itemRegistry.get(itemName);
-        return item != null && itemPermissionResolver.getPermission(item) == ItemPermission.READ_WRITE;
+        return item != null && itemPermissionResolver.getPermission(item, caller) == ItemPermission.READ_WRITE;
     }
 }

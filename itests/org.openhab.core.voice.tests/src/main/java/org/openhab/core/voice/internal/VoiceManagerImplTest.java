@@ -44,8 +44,11 @@ import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.library.items.SwitchItem;
 import org.openhab.core.test.java.JavaOSGiTest;
 import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolAccess;
+import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolInput;
+import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.VoiceManager;
 import org.openhab.core.voice.dialog.DialogContext;
 import org.openhab.core.voice.dialog.DialogRegistration;
@@ -264,6 +267,21 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
         var conversationManager = getService(org.openhab.core.voice.text.conversation.ConversationManager.class);
         assertNotNull(conversationManager, "ConversationManager service should be available");
         assertNull(conversationManager.getConversation("kitchen.panel", false));
+        assertThat(hliStub.getQuestion(), is(""));
+    }
+
+    @Test
+    public void refusedCallerDoesNotCreateConversation() {
+        hliStub = new HumanLanguageInterpreterStub();
+        registerService(hliStub);
+        ToolCaller deletedUser = new ToolCaller(ToolSource.MODEL, "deleted", Set.of(), null);
+
+        assertThrows(InterpretationException.class, () -> voiceManager.interpret("hello",
+                new InterpretationArguments(hliStub.getId(), "refused", "", "", null, deletedUser)));
+
+        var conversationManager = getService(org.openhab.core.voice.text.conversation.ConversationManager.class);
+        assertNotNull(conversationManager, "ConversationManager service should be available");
+        assertNull(conversationManager.getConversation("refused", false));
         assertThat(hliStub.getQuestion(), is(""));
     }
 
@@ -932,7 +950,7 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
     }
 
     @Test
-    public void testPromptListsOnlySemanticItemsAndOffersFindItems() throws Exception {
+    public void testPromptListsOnlySemanticItemsIfConfigured() throws Exception {
         ItemRegistry itemRegistry = getService(ItemRegistry.class);
         assertNotNull(itemRegistry);
 
@@ -1016,8 +1034,7 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
                 assertTrue(capturedPrompt[0].contains("SemanticLamp"));
                 assertTrue(capturedPrompt[0].contains("HelperSwitch"));
                 assertFalse(capturedPrompt[0].contains(FIND_ITEMS_TOOL_UID));
-                assertFalse(capturedTools.contains(FIND_ITEMS_TOOL_UID));
-                assertFalse(capturedTools.isEmpty());
+                assertTrue(capturedTools.contains(FIND_ITEMS_TOOL_UID));
             });
         } finally {
             itemRegistry.remove("SemanticLamp");
@@ -1054,6 +1071,11 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
     }
 
     private record ToolStub(String uid) implements Tool {
+
+        @Override
+        public ToolAccess getAccess() {
+            return ToolAccess.LIMITED;
+        }
 
         @Override
         public String getUID() {

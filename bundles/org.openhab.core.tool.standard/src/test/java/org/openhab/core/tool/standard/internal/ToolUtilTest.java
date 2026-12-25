@@ -32,7 +32,9 @@ import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.StringType;
+import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolException;
+import org.openhab.core.tool.ToolSource;
 import org.openhab.core.tool.standard.internal.ToolUtil.ItemAndPermission;
 import org.openhab.core.types.StateDescription;
 import org.openhab.core.types.StateOption;
@@ -50,6 +52,8 @@ public class ToolUtilTest {
     private static final ZoneId ZONE_ID = ZoneId.of("Europe/Berlin");
 
     private final ItemRegistry itemRegistry = mock(ItemRegistry.class);
+    private static final ToolCaller CALLER = ToolCaller.anonymous(ToolSource.MODEL, null);
+
     private final ItemPermissionResolver itemPermissionResolver = mock(ItemPermissionResolver.class);
     private final Item item = mock(Item.class);
 
@@ -71,10 +75,10 @@ public class ToolUtilTest {
 
     @Test
     public void resolveAndValidateItemReturnsItemAndPermission() throws ToolException {
-        when(itemPermissionResolver.getPermission(item)).thenReturn(ItemPermission.READ_ONLY);
+        when(itemPermissionResolver.getPermission(item, CALLER)).thenReturn(ItemPermission.READ_ONLY);
 
         ItemAndPermission result = ToolUtil.resolveAndValidateItem(itemRegistry, itemPermissionResolver,
-                Map.of("itemName", ITEM_NAME));
+                Map.of("itemName", ITEM_NAME), CALLER);
 
         assertEquals(item, result.item());
         assertEquals(ItemPermission.READ_ONLY, result.permission());
@@ -82,10 +86,10 @@ public class ToolUtilTest {
 
     @Test
     public void resolveAndValidateItemWithReadWritePermission() throws ToolException {
-        when(itemPermissionResolver.getPermission(item)).thenReturn(ItemPermission.READ_WRITE);
+        when(itemPermissionResolver.getPermission(item, CALLER)).thenReturn(ItemPermission.READ_WRITE);
 
         ItemAndPermission result = ToolUtil.resolveAndValidateItem(itemRegistry, itemPermissionResolver,
-                Map.of("itemName", ITEM_NAME));
+                Map.of("itemName", ITEM_NAME), CALLER);
 
         assertEquals(item, result.item());
         assertEquals(ItemPermission.READ_WRITE, result.permission());
@@ -93,10 +97,10 @@ public class ToolUtilTest {
 
     @Test
     public void resolveAndValidateDotPrefixedItem() throws ToolException, ItemNotFoundException {
-        when(itemPermissionResolver.getPermission(item)).thenReturn(ItemPermission.READ_ONLY);
+        when(itemPermissionResolver.getPermission(item, CALLER)).thenReturn(ItemPermission.READ_ONLY);
 
         ItemAndPermission result = ToolUtil.resolveAndValidateItem(itemRegistry, itemPermissionResolver,
-                Map.of("itemName", ".." + ITEM_NAME));
+                Map.of("itemName", ".." + ITEM_NAME), CALLER);
 
         verify(itemRegistry).getItem(ITEM_NAME);
         assertEquals(item, result.item());
@@ -106,7 +110,7 @@ public class ToolUtilTest {
     @Test
     public void resolveAndValidateItemThrowsLTEOnMissingItemName() {
         ToolException exception = assertThrows(ToolException.class,
-                () -> ToolUtil.resolveAndValidateItem(itemRegistry, itemPermissionResolver, Map.of()));
+                () -> ToolUtil.resolveAndValidateItem(itemRegistry, itemPermissionResolver, Map.of(), CALLER));
         assertEquals("Missing or invalid required parameter 'itemName'", exception.getMessage());
     }
 
@@ -115,14 +119,14 @@ public class ToolUtilTest {
     public void resolveAndValidateItemThrowsLTEOnNullItemName() {
         Map<String, Object> params = Collections.singletonMap("itemName", null);
         ToolException exception = assertThrows(ToolException.class,
-                () -> ToolUtil.resolveAndValidateItem(itemRegistry, itemPermissionResolver, params));
+                () -> ToolUtil.resolveAndValidateItem(itemRegistry, itemPermissionResolver, params, CALLER));
         assertEquals("Missing or invalid required parameter 'itemName'", exception.getMessage());
     }
 
     @Test
     public void resolveAndValidateItemThrowsLTEOnInvalidParameterType() {
-        ToolException exception = assertThrows(ToolException.class,
-                () -> ToolUtil.resolveAndValidateItem(itemRegistry, itemPermissionResolver, Map.of("itemName", 123)));
+        ToolException exception = assertThrows(ToolException.class, () -> ToolUtil.resolveAndValidateItem(itemRegistry,
+                itemPermissionResolver, Map.of("itemName", 123), CALLER));
         assertEquals("Missing or invalid required parameter 'itemName'", exception.getMessage());
     }
 
@@ -131,17 +135,17 @@ public class ToolUtilTest {
         when(itemRegistry.getItem("UnknownItem")).thenThrow(new ItemNotFoundException("UnknownItem"));
 
         ToolException exception = assertThrows(ToolException.class, () -> ToolUtil.resolveAndValidateItem(itemRegistry,
-                itemPermissionResolver, Map.of("itemName", "UnknownItem")));
+                itemPermissionResolver, Map.of("itemName", "UnknownItem"), CALLER));
         assertEquals("Item not found: UnknownItem", exception.getMessage());
         assertInstanceOf(ItemNotFoundException.class, exception.getCause());
     }
 
     @Test
     public void resolveAndValidateItemThrowsLTEOnNoAccess() {
-        when(itemPermissionResolver.getPermission(item)).thenReturn(ItemPermission.NO_ACCESS);
+        when(itemPermissionResolver.getPermission(item, CALLER)).thenReturn(ItemPermission.NO_ACCESS);
 
         ToolException exception = assertThrows(ToolException.class, () -> ToolUtil.resolveAndValidateItem(itemRegistry,
-                itemPermissionResolver, Map.of("itemName", ITEM_NAME)));
+                itemPermissionResolver, Map.of("itemName", ITEM_NAME), CALLER));
         assertEquals("Item not found: " + ITEM_NAME, exception.getMessage());
         assertNull(exception.getCause());
     }

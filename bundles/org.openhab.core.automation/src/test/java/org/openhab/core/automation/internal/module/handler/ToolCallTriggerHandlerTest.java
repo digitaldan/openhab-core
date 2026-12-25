@@ -39,6 +39,7 @@ import org.openhab.core.automation.util.ModuleBuilder;
 import org.openhab.core.automation.util.RuleBuilder;
 import org.openhab.core.config.core.Configuration;
 import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolDeclinedException;
@@ -134,24 +135,12 @@ public class ToolCallTriggerHandlerTest {
         assertEquals("unnamed", tool.getLabel(null));
         assertEquals("Does something", tool.getDescription(null));
         assertEquals(ToolEffect.CHANGE, tool.getEffect());
-        assertFalse(tool.isAdminOnly());
+        assertEquals(ToolAccess.LIMITED, tool.getAccess());
     }
 
     @Test
     public void rejectsAnUnknownEffect() {
         assertThrows(IllegalArgumentException.class, () -> createHandler(Map.of("effect", "dangerous")));
-    }
-
-    @Test
-    public void canBeAdminOnly() {
-        assertTrue(createTool(Map.of("adminOnly", true)).isAdminOnly());
-        assertTrue(createTool(Map.of("adminOnly", " TRUE ")).isAdminOnly());
-        assertFalse(createTool(Map.of("adminOnly", "false")).isAdminOnly());
-    }
-
-    @Test
-    public void rejectsAnInvalidAdminOnly() {
-        assertThrows(IllegalArgumentException.class, () -> createHandler(Map.of("adminOnly", "yes")));
     }
 
     @Test

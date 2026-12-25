@@ -21,6 +21,7 @@ import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.i18n.LocaleProvider;
 import org.openhab.core.tool.Tool;
 import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolPermissions;
 import org.openhab.core.tool.ToolRegistry;
 import org.openhab.core.voice.internal.ToolSelection;
 import org.openhab.core.voice.internal.VoiceConfigurationConstants;
@@ -55,15 +56,17 @@ public class InterpretationService {
     private final LocaleProvider localeProvider;
     private final SystemPromptEnricher systemPromptEnricher;
     private final ToolSelection toolSelection;
+    private final ToolPermissions toolPermissions;
 
     private volatile int maxTextLength = VoiceConfigurationConstants.DEFAULT_MAX_USER_TEXT_LENGTH;
 
     @Activate
     public InterpretationService(final @Reference LocaleProvider localeProvider,
             final @Reference SystemPromptEnricher systemPromptEnricher, final @Reference ToolRegistry toolRegistry,
-            Map<String, Object> config) {
+            final @Reference ToolPermissions toolPermissions, Map<String, Object> config) {
         this.localeProvider = localeProvider;
         this.systemPromptEnricher = systemPromptEnricher;
+        this.toolPermissions = toolPermissions;
         this.toolSelection = new ToolSelection(toolRegistry);
         modified(config);
     }
@@ -83,6 +86,19 @@ public class InterpretationService {
         int limit = maxTextLength;
         if (text.length() > limit) {
             throw new InterpretationException("Text exceeds the maximum length of " + limit + " characters");
+        }
+    }
+
+    /**
+     * Checks that the caller may use the interpreters at all.
+     *
+     * @param caller the caller
+     * @throws InterpretationException if the caller has no access
+     */
+    public void checkAccess(ToolCaller caller) throws InterpretationException {
+        if (!toolPermissions.hasAccess(caller)) {
+            logger.debug("Refusing a request because {} has no access", caller);
+            throw new InterpretationException("Access denied");
         }
     }
 
@@ -112,6 +128,7 @@ public class InterpretationService {
             Conversation conversation, List<String> toolUids, @Nullable Locale locale, @Nullable String locationItem,
             @Nullable String baseSystemPrompt, ToolCaller caller, boolean canReply) throws InterpretationException {
         checkTextLength(text);
+        checkAccess(caller);
         int userMessageId;
         try {
             userMessageId = conversation.addMessage(ConversationRole.USER, text);
@@ -123,7 +140,8 @@ public class InterpretationService {
 
         Locale nullSafeLocale = locale != null ? locale : localeProvider.getLocale();
         List<Tool> tools = toolSelection.select(toolUids, caller);
-        String systemPrompt = systemPromptEnricher.enrich(baseSystemPrompt, tools, nullSafeLocale, locationItem);
+        String systemPrompt = systemPromptEnricher.enrich(baseSystemPrompt, tools, nullSafeLocale, locationItem,
+                caller);
 
         InterpreterContext context = new InterpreterContext(conversation, tools, locationItem, systemPrompt, caller,
                 canReply);

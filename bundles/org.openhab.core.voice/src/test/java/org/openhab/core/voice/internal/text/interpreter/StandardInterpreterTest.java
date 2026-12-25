@@ -68,6 +68,7 @@ import org.openhab.core.library.types.PercentType;
 import org.openhab.core.library.types.StringType;
 import org.openhab.core.library.types.UpDownType;
 import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolPermissions;
 import org.openhab.core.types.CommandDescription;
 import org.openhab.core.types.CommandOption;
 import org.openhab.core.types.State;
@@ -106,7 +107,7 @@ public class StandardInterpreterTest {
     @BeforeEach
     public void setUp() {
         itemPermissionResolver = new ItemPermissionResolverImpl(itemRegistryMock, metadataRegistryMock,
-                Map.of(VoiceConfigurationConstants.CONFIG_IMPLICIT_ITEM_PERMISSION,
+                mock(ToolPermissions.class), Map.of(VoiceConfigurationConstants.CONFIG_IMPLICIT_ITEM_PERMISSION,
                         VoiceConfigurationConstants.DEFAULT_IMPLICIT_ITEM_ACCESS.name()));
         standardInterpreter = new StandardInterpreter(eventPublisherMock, itemRegistryMock, metadataRegistryMock,
                 itemPermissionResolver);

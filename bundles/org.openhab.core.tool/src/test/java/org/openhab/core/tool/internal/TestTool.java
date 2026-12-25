@@ -20,6 +20,7 @@ import java.util.Set;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolEffect;
 import org.openhab.core.tool.ToolInput;
@@ -30,10 +31,10 @@ import org.openhab.core.tool.ToolInput;
  * @author Dan Cunningham - Initial contribution
  */
 @NonNullByDefault
-record TestTool(String uid, ToolEffect effect, boolean adminOnly, Set<String> tags) implements Tool {
+record TestTool(String uid, ToolEffect effect, ToolAccess access, Set<String> tags) implements Tool {
 
     TestTool(String uid) {
-        this(uid, ToolEffect.CHANGE, false, Set.of());
+        this(uid, ToolEffect.CHANGE, ToolAccess.LIMITED, Set.of());
     }
 
     @Override
@@ -67,8 +68,8 @@ record TestTool(String uid, ToolEffect effect, boolean adminOnly, Set<String> ta
     }
 
     @Override
-    public boolean isAdminOnly() {
-        return adminOnly;
+    public ToolAccess getAccess() {
+        return access;
     }
 
     @Override

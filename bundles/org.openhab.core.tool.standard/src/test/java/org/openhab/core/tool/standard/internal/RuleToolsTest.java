@@ -32,6 +32,7 @@ import org.openhab.core.automation.RuleStatusDetail;
 import org.openhab.core.automation.RuleStatusInfo;
 import org.openhab.core.automation.Visibility;
 import org.openhab.core.automation.util.RuleBuilder;
+import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolException;
@@ -72,9 +73,9 @@ public class RuleToolsTest {
     }
 
     @Test
-    public void areAdminOnly() {
-        assertTrue(listTool.isAdminOnly());
-        assertTrue(enableTool.isAdminOnly());
+    public void needFullAccess() {
+        assertEquals(ToolAccess.FULL, listTool.getAccess());
+        assertEquals(ToolAccess.FULL, enableTool.getAccess());
     }
 
     @Test

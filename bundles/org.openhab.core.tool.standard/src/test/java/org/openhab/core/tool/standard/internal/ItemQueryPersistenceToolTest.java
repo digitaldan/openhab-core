@@ -107,7 +107,7 @@ public class ItemQueryPersistenceToolTest {
         when(itemRegistry.getItem(ITEM_NAME)).thenReturn(item);
         when(item.getName()).thenReturn(ITEM_NAME);
         when(item.getState()).thenReturn(new DecimalType(20));
-        when(itemPermissionResolver.getPermission(item)).thenReturn(ItemPermission.READ_ONLY);
+        when(itemPermissionResolver.getPermission(item, CONTEXT.caller())).thenReturn(ItemPermission.READ_ONLY);
 
         PersistenceServiceRegistry serviceRegistry = new PersistenceServiceRegistry() {
             @Override
@@ -158,7 +158,7 @@ public class ItemQueryPersistenceToolTest {
 
     @Test
     public void callThrowsLTEOnNotAccessible() {
-        when(itemPermissionResolver.getPermission(item)).thenReturn(ItemPermission.NO_ACCESS);
+        when(itemPermissionResolver.getPermission(item, CONTEXT.caller())).thenReturn(ItemPermission.NO_ACCESS);
         assertThrows(ToolException.class,
                 () -> tool.call(Map.of("itemName", ITEM_NAME, "queryType", "LAST_CHANGE"), CONTEXT));
     }

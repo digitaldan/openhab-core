@@ -27,6 +27,7 @@ import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.persistence.HistoricItem;
 import org.openhab.core.persistence.extensions.PersistenceExtensions;
 import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolEffect;
 import org.openhab.core.tool.ToolException;
@@ -98,6 +99,11 @@ public class ItemQueryPersistenceTool implements Tool {
     }
 
     @Override
+    public ToolAccess getAccess() {
+        return ToolAccess.LIMITED;
+    }
+
+    @Override
     public ToolEffect getEffect() {
         return ToolEffect.READ;
     }
@@ -118,7 +124,8 @@ public class ItemQueryPersistenceTool implements Tool {
     public String call(Map<String, Object> params, ToolContext context) throws ToolException {
         @Nullable
         Locale locale = context.locale();
-        Item item = ToolUtil.resolveAndValidateItem(itemRegistry, itemPermissionResolver, params).item();
+        Item item = ToolUtil.resolveAndValidateItem(itemRegistry, itemPermissionResolver, params, context.caller())
+                .item();
         QueryType queryType = parseQueryType(params);
 
         ZoneId zoneId = timeZoneProvider.getTimeZone();

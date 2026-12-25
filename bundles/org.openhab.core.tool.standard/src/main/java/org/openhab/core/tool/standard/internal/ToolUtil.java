@@ -29,6 +29,7 @@ import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemNotFoundException;
 import org.openhab.core.items.ItemRegistry;
+import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolException;
 import org.openhab.core.tool.UnrecoverableToolException;
 import org.openhab.core.transform.util.ItemDisplayStateUtil;
@@ -55,12 +56,14 @@ final class ToolUtil {
      * @param itemRegistry
      * @param itemPermissionResolver
      * @param params the {@link org.openhab.core.tool.Tool#call} inputs
+     * @param caller the caller
      * @return the resolved item and its permission
      * @throws ToolException if the <code>itemName</code> parameter is missing, the Item does not exist, or HLIs have
      *             no access to it
      */
     public static ItemAndPermission resolveAndValidateItem(ItemRegistry itemRegistry,
-            ItemPermissionResolver itemPermissionResolver, Map<String, Object> params) throws ToolException {
+            ItemPermissionResolver itemPermissionResolver, Map<String, Object> params, ToolCaller caller)
+            throws ToolException {
         Object itemNameObj = params.get("itemName");
         if (!(itemNameObj instanceof String itemName)) {
             throw new ToolException("Missing or invalid required parameter 'itemName'");
@@ -78,7 +81,7 @@ final class ToolUtil {
             throw new UnrecoverableToolException("Item not found: " + itemName, e);
         }
 
-        ItemPermission permission = itemPermissionResolver.getPermission(item);
+        ItemPermission permission = itemPermissionResolver.getPermission(item, caller);
         if (permission == ItemPermission.NO_ACCESS) {
             throw new UnrecoverableToolException("Item not found: " + itemName);
         }

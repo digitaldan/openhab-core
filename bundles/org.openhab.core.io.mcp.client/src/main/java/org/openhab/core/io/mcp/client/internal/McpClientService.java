@@ -84,7 +84,7 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
      *
      * @param url the URL of the server
      * @param enabled whether to connect to the server
-     * @param adminOnly whether only administrators may use its tools
+     * @param shared whether every user may use its tools, or only administrators with full access
      * @param alwaysConfirm whether every call of its tools must be confirmed
      * @param clientId the OAuth client id, or {@code null} to find one
      * @param token the access token: {@code null} keeps the stored one unless the scheme, host or port of the URL
@@ -92,7 +92,7 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
      * @param clientSecret the OAuth client secret: {@code null} keeps the stored one unless the scheme, host or port
      *            of the URL or the client id changes, an empty string removes it
      */
-    public record ServerUpdate(String url, boolean enabled, boolean adminOnly, boolean alwaysConfirm,
+    public record ServerUpdate(String url, boolean enabled, boolean shared, boolean alwaysConfirm,
             @Nullable String clientId, @Nullable String token, @Nullable String clientSecret) {
 
         @Override
@@ -220,9 +220,8 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
         String oldClientSecret = old != null && sameOrigin && Objects.equals(old.clientId(), clientId)
                 ? old.clientSecret()
                 : null;
-        McpServerConfig config = new McpServerConfig(id, url, update.enabled(), update.adminOnly(),
-                update.alwaysConfirm(), secret(update.token(), oldToken), clientId,
-                secret(update.clientSecret(), oldClientSecret));
+        McpServerConfig config = new McpServerConfig(id, url, update.enabled(), update.shared(), update.alwaysConfirm(),
+                secret(update.token(), oldToken), clientId, secret(update.clientSecret(), oldClientSecret));
         if (old != null && (!old.url().equals(config.url()) || !Objects.equals(old.clientId(), config.clientId()))) {
             // Closed before the tokens are removed, as closing still uses them.
             stop(id);

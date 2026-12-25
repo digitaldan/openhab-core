@@ -104,6 +104,7 @@ public class DialogProcessorTest {
     private final DialogProcessor.DialogEventListener eventListener = mock(DialogProcessor.DialogEventListener.class);
     private final ScheduledExecutorService scheduler = mock(ScheduledExecutorService.class);
     private final ToolRegistry toolRegistry = mock(ToolRegistry.class);
+    private final ToolPermissions toolPermissions = mock(ToolPermissions.class);
 
     @BeforeEach
     public void setUp() {
@@ -111,10 +112,12 @@ public class DialogProcessorTest {
         when(localeProvider.getLocale()).thenReturn(Locale.ENGLISH);
 
         SystemPromptEnricher systemPromptEnricher = mock(SystemPromptEnricher.class);
-        when(systemPromptEnricher.enrich(any(), any(), any(), any()))
+        when(toolPermissions.hasAccess(any())).thenReturn(true);
+        when(systemPromptEnricher.enrich(any(), any(), any(), any(), any()))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
-        interpretationService = new InterpretationService(localeProvider, systemPromptEnricher, toolRegistry, Map.of());
+        interpretationService = new InterpretationService(localeProvider, systemPromptEnricher, toolRegistry,
+                toolPermissions, Map.of());
         when(eventListener.onAcquireGroup(any())).thenReturn(true);
         when(eventListener.shouldSpeakRecognitionErrors(any())).thenReturn(true);
         when(eventListener.getFollowUpLimit(any())).thenReturn(1);

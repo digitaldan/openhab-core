@@ -49,14 +49,6 @@
 							"value": "risky"
 						}
 					]
-				},
-				{
-					"name": "adminOnly",
-					"type": "BOOLEAN",
-					"label": "Admin Only",
-					"description": "whether only administrators can call the tool.",
-					"required": false,
-					"default": false
 				}
 			],
 			"outputs": [

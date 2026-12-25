@@ -25,6 +25,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolEffect;
@@ -71,7 +72,7 @@ public class McpToolTest {
         assertEquals("Searches the web", tool.getDescription(null));
         assertEquals(Set.of("external", "mcp:search"), tool.getTags());
         assertEquals("search", tool.getServerId());
-        assertFalse(tool.isAdminOnly());
+        assertEquals(ToolAccess.FULL, tool.getAccess());
         assertEquals(Duration.ofSeconds(65), tool.getTimeout());
 
         List<ToolInput> inputs = tool.getInputs(null);
@@ -127,13 +128,13 @@ public class McpToolTest {
         assertEquals(ToolEffect.READ, new McpTool(connection, definition).getEffect());
 
         when(connection.getConfig()).thenReturn(config(true, false));
-        McpTool adminOnly = new McpTool(connection, definition);
-        assertTrue(adminOnly.isAdminOnly());
-        assertEquals(ToolEffect.READ, adminOnly.getEffect());
+        McpTool shared = new McpTool(connection, definition);
+        assertEquals(ToolAccess.LIMITED, shared.getAccess());
+        assertEquals(ToolEffect.READ, shared.getEffect());
 
         when(connection.getConfig()).thenReturn(config(false, true));
         McpTool alwaysConfirm = new McpTool(connection, definition);
-        assertFalse(alwaysConfirm.isAdminOnly());
+        assertEquals(ToolAccess.FULL, alwaysConfirm.getAccess());
         assertEquals(ToolEffect.RISKY, alwaysConfirm.getEffect());
     }
 
@@ -211,8 +212,8 @@ public class McpToolTest {
         assertEquals("found", tool.call(inputs, ToolContext.of(ToolCaller.anonymous(ToolSource.MODEL, null), null)));
     }
 
-    private static McpServerConfig config(boolean adminOnly, boolean alwaysConfirm) {
-        return new McpServerConfig("search", URI.create("http://localhost/mcp"), true, adminOnly, alwaysConfirm, null,
+    private static McpServerConfig config(boolean shared, boolean alwaysConfirm) {
+        return new McpServerConfig("search", URI.create("http://localhost/mcp"), true, shared, alwaysConfirm, null,
                 null, null);
     }
 

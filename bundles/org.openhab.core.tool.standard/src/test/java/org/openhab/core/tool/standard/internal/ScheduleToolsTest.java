@@ -76,8 +76,8 @@ public class ScheduleToolsTest {
         SchedulesTest.mockRules(ruleRegistry, rules);
         when(itemRegistry.getItem("Light")).thenReturn(item);
         when(itemRegistry.get("Light")).thenReturn(item);
-        when(itemPermissionResolver.getPermission(any())).thenReturn(ItemPermission.READ_WRITE);
-        when(itemPermissionResolver.isAccessible(any())).thenCallRealMethod();
+        when(itemPermissionResolver.getPermission(any(), any())).thenReturn(ItemPermission.READ_WRITE);
+        when(itemPermissionResolver.isAccessible(any(), any())).thenCallRealMethod();
         when(timeZoneProvider.getTimeZone()).thenReturn(ZoneId.systemDefault());
 
         RuleManager ruleManager = mock(RuleManager.class);
@@ -163,7 +163,7 @@ public class ScheduleToolsTest {
     public void commandAndPermissionAreChecked() {
         assertThrows(ToolException.class,
                 () -> commandTool.call(Map.of("itemName", "Light", "command", "PLAY", "time", "PT5M"), CONTEXT));
-        when(itemPermissionResolver.getPermission(item)).thenReturn(ItemPermission.READ_ONLY);
+        when(itemPermissionResolver.getPermission(item, CONTEXT.caller())).thenReturn(ItemPermission.READ_ONLY);
         assertThrows(UnrecoverableToolException.class,
                 () -> commandTool.call(Map.of("itemName", "Light", "command", "ON", "time", "PT5M"), CONTEXT));
         assertTrue(rules.isEmpty());
@@ -177,7 +177,7 @@ public class ScheduleToolsTest {
         String result = listTool.call(Map.of(), CONTEXT);
         assertTrue(result.startsWith("- " + schedule.uid() + ": 'OFF' to Light, once at "), result);
 
-        when(itemPermissionResolver.getPermission(item)).thenReturn(ItemPermission.NO_ACCESS);
+        when(itemPermissionResolver.getPermission(item, CONTEXT.caller())).thenReturn(ItemPermission.NO_ACCESS);
         assertEquals("No commands are scheduled.", listTool.call(Map.of(), CONTEXT));
     }
 
@@ -194,7 +194,7 @@ public class ScheduleToolsTest {
     @Test
     public void cancelNeedsWriteAccess() throws ToolException {
         Schedule schedule = schedules.addOnce(item, "OFF", ZonedDateTime.now().plusHours(1));
-        when(itemPermissionResolver.getPermission(item)).thenReturn(ItemPermission.READ_ONLY);
+        when(itemPermissionResolver.getPermission(item, CONTEXT.caller())).thenReturn(ItemPermission.READ_ONLY);
 
         assertThrows(ToolException.class, () -> cancelTool.call(Map.of("id", schedule.uid()), CONTEXT));
         assertEquals(1, rules.size());

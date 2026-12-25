@@ -22,6 +22,7 @@ import org.openhab.core.i18n.TimeZoneProvider;
 import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolEffect;
 import org.openhab.core.tool.ToolException;
@@ -71,6 +72,11 @@ public class ItemStateTool implements Tool {
     }
 
     @Override
+    public ToolAccess getAccess() {
+        return ToolAccess.LIMITED;
+    }
+
+    @Override
     public ToolEffect getEffect() {
         return ToolEffect.READ;
     }
@@ -84,7 +90,8 @@ public class ItemStateTool implements Tool {
     public String call(Map<String, Object> params, ToolContext context) throws ToolException {
         @Nullable
         Locale locale = context.locale();
-        Item item = ToolUtil.resolveAndValidateItem(itemRegistry, itemPermissionResolver, params).item();
+        Item item = ToolUtil.resolveAndValidateItem(itemRegistry, itemPermissionResolver, params, context.caller())
+                .item();
 
         return ToolUtil.formatItemState(item, locale, timeZoneProvider.getTimeZone());
     }

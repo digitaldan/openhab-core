@@ -56,7 +56,7 @@ import org.slf4j.LoggerFactory;
  * The {@link ThingActionToolProvider} provides a {@link ThingActionTool} for each action of a Thing, once Thing action
  * tools are turned on in its configuration. The tools can be limited to the actions of some Things.
  * <p>
- * The tools are admin only unless the configuration lists their Things.
+ * The tools need full access. To share an action with all users, call it in a rule that is offered as a tool.
  *
  * @author Dan Cunningham - Initial contribution
  */
@@ -181,10 +181,6 @@ public class ThingActionToolProvider extends AbstractProvider<Tool> implements T
     }
 
     private void updateOfferedTools() {
-        boolean adminOnly = thingUIDs.isEmpty();
-        toolsByActions.replaceAll(
-                (actions, actionTools) -> actionTools.stream().map(tool -> tool.withAdminOnly(adminOnly)).toList());
-
         Map<String, ThingActionTool> tools = new LinkedHashMap<>();
         if (enabled) {
             for (List<ThingActionTool> actionTools : toolsByActions.values()) {
@@ -218,8 +214,7 @@ public class ThingActionToolProvider extends AbstractProvider<Tool> implements T
      * The {@link Config} record holds the configuration of the {@link ThingActionToolProvider}.
      *
      * @param enabled whether Thing actions are offered as tools
-     * @param things the UIDs of the Things whose actions are offered to all users; if empty, the actions of all
-     *            Things are offered to administrators only
+     * @param things the UIDs of the Things whose actions are offered; if empty, the actions of all Things are offered
      */
     private record Config(boolean enabled, @Nullable List<String> things) {
     }

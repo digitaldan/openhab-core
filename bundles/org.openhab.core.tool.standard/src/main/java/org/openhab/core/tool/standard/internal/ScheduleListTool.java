@@ -23,6 +23,7 @@ import org.openhab.core.i18n.TimeZoneProvider;
 import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolEffect;
 import org.openhab.core.tool.ToolException;
@@ -76,6 +77,11 @@ public class ScheduleListTool implements Tool {
     }
 
     @Override
+    public ToolAccess getAccess() {
+        return ToolAccess.LIMITED;
+    }
+
+    @Override
     public ToolEffect getEffect() {
         return ToolEffect.READ;
     }
@@ -90,7 +96,7 @@ public class ScheduleListTool implements Tool {
         StringBuilder result = new StringBuilder();
         for (Schedule schedule : schedules.getAll()) {
             Item item = itemRegistry.get(schedule.itemName());
-            if (item == null || !itemPermissionResolver.isAccessible(item)) {
+            if (item == null || !itemPermissionResolver.isAccessible(item, context.caller())) {
                 continue;
             }
             result.append("- ").append(schedule.uid()).append(": '").append(schedule.command()).append("' to ")

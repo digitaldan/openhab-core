@@ -24,6 +24,7 @@ import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.items.MetadataRegistry;
 import org.openhab.core.semantics.SemanticTags;
 import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.voice.internal.VoiceServiceResolver;
 import org.openhab.core.voice.security.ItemPermissionResolver;
 import org.openhab.core.voice.text.interpreter.llm.LLMItemSerializer;
@@ -74,13 +75,15 @@ public class SystemPromptEnricher {
      * @param tools the tools offered to the LLM
      * @param locale the locale to use
      * @param locationItem the name of the location item the request comes from, or {@code null} if unknown
+     * @param caller the caller, as only the items it may access are listed
      * @return the enriched system prompt, or the original base system prompt if nothing was added
      */
     public @Nullable String enrich(@Nullable String baseSystemPrompt, Collection<Tool> tools, @Nullable Locale locale,
-            @Nullable String locationItem) {
+            @Nullable String locationItem, ToolCaller caller) {
         boolean semanticOnly = voiceServiceResolver.getConfiguration().isPromptLimitedToSemanticModel()
                 && tools.stream().anyMatch(SystemPromptEnricher::isFindItemsTool);
-        List<Item> promptItems = itemRegistry.getItems().stream().filter(itemPermissionResolver::isAccessible)
+        List<Item> promptItems = itemRegistry.getItems().stream()
+                .filter(item -> itemPermissionResolver.isAccessible(item, caller))
                 .filter(item -> !semanticOnly || SemanticTags.getSemanticType(item) != null).toList();
 
         String serializedItems = LLMItemSerializer.serialize(promptItems, metadataRegistry, locale);
@@ -91,7 +94,7 @@ public class SystemPromptEnricher {
                     + "\" tool to search for it before saying it doesn't exist.";
             itemsSection = itemsSection.isEmpty() ? hint : hint + "\n\n" + itemsSection;
         }
-        String locationSection = locationSection(locationItem);
+        String locationSection = locationSection(locationItem, caller);
         if (itemsSection.isEmpty() && locationSection == null) {
             return baseSystemPrompt;
         }
@@ -109,12 +112,12 @@ public class SystemPromptEnricher {
         return String.join("\n\n", sections);
     }
 
-    private @Nullable String locationSection(@Nullable String locationItem) {
+    private @Nullable String locationSection(@Nullable String locationItem, ToolCaller caller) {
         if (locationItem == null || locationItem.isBlank()) {
             return null;
         }
         Item item = itemRegistry.get(locationItem);
-        String label = item != null && itemPermissionResolver.isAccessible(item) ? item.getLabel() : null;
+        String label = item != null && itemPermissionResolver.isAccessible(item, caller) ? item.getLabel() : null;
         return "The request comes from the location " + (label == null || label.isBlank() ? "item " + locationItem
                 : "\"" + label + "\" (item " + locationItem + ")") + ".";
     }

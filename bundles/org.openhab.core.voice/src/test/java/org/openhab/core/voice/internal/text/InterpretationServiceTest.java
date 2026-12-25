@@ -33,6 +33,7 @@ import org.openhab.core.auth.Role;
 import org.openhab.core.i18n.LocaleProvider;
 import org.openhab.core.tool.Tool;
 import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolPermissions;
 import org.openhab.core.tool.ToolRegistry;
 import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.internal.VoiceConfigurationConstants;
@@ -57,6 +58,7 @@ public class InterpretationServiceTest {
     private @NonNullByDefault({}) InterpretationService service;
     private @NonNullByDefault({}) SystemPromptEnricher systemPromptEnricher;
     private final ToolRegistry toolRegistry = mock(ToolRegistry.class);
+    private final ToolPermissions toolPermissions = mock(ToolPermissions.class);
 
     private @NonNullByDefault({}) Conversation conversation;
     private @NonNullByDefault({}) HumanLanguageInterpreter hli1;
@@ -68,16 +70,29 @@ public class InterpretationServiceTest {
         when(localeProvider.getLocale()).thenReturn(Locale.ENGLISH);
 
         systemPromptEnricher = mock(SystemPromptEnricher.class);
-        when(systemPromptEnricher.enrich(any(), any(), any(), any()))
+        when(toolPermissions.hasAccess(any())).thenReturn(true);
+        when(systemPromptEnricher.enrich(any(), any(), any(), any(), any()))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
-        service = new InterpretationService(localeProvider, systemPromptEnricher, toolRegistry, Map.of());
+        service = new InterpretationService(localeProvider, systemPromptEnricher, toolRegistry, toolPermissions,
+                Map.of());
 
         conversation = mock(Conversation.class);
         hli1 = mock(HumanLanguageInterpreter.class);
         hli2 = mock(HumanLanguageInterpreter.class);
         when(hli1.getId()).thenReturn("hli1");
         when(hli2.getId()).thenReturn("hli2");
+    }
+
+    @Test
+    public void refusesCallersWithoutAccess() throws Exception {
+        when(toolPermissions.hasAccess(CALLER)).thenReturn(false);
+
+        assertThrows(InterpretationException.class, () -> service.interpret("turn on light", List.of(hli1),
+                conversation, List.of(), Locale.ENGLISH, null, "base", CALLER, true));
+
+        verifyNoInteractions(conversation);
+        verify(hli1, never()).interpret(any(Locale.class), any(InterpreterContext.class));
     }
 
     @Test
@@ -245,7 +260,7 @@ public class InterpretationServiceTest {
 
     @Test
     public void interpretEnrichesSystemPromptAndPassesToContext() throws Exception {
-        when(systemPromptEnricher.enrich(eq("base prompt"), any(), eq(Locale.ENGLISH), any()))
+        when(systemPromptEnricher.enrich(eq("base prompt"), any(), eq(Locale.ENGLISH), any(), any()))
                 .thenReturn("enriched prompt");
         when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class)))
                 .thenReturn(InterpreterReply.answer("success answer"));
@@ -253,7 +268,7 @@ public class InterpretationServiceTest {
         service.interpret("turn on light", List.of(hli1), conversation, List.of(), Locale.ENGLISH, null, "base prompt",
                 CALLER, true);
 
-        verify(systemPromptEnricher).enrich(eq("base prompt"), eq(List.of()), eq(Locale.ENGLISH), any());
+        verify(systemPromptEnricher).enrich(eq("base prompt"), eq(List.of()), eq(Locale.ENGLISH), any(), any());
         verify(hli1).interpret(eq(Locale.ENGLISH),
                 argThat((InterpreterContext ctx) -> "enriched prompt".equals(ctx.systemPrompt())));
     }
@@ -286,7 +301,7 @@ public class InterpretationServiceTest {
         when(hli1.interpret(eq(Locale.ENGLISH), any(InterpreterContext.class)))
                 .thenReturn(InterpreterReply.answer("success answer"));
         LocaleProvider localeProvider = mock(LocaleProvider.class);
-        service = new InterpretationService(localeProvider, systemPromptEnricher, toolRegistry,
+        service = new InterpretationService(localeProvider, systemPromptEnricher, toolRegistry, toolPermissions,
                 Map.of(VoiceConfigurationConstants.CONFIG_MAX_USER_TEXT_LENGTH, "2000"));
 
         service.checkTextLength("a".repeat(2000));

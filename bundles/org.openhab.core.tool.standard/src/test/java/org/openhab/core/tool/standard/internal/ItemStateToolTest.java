@@ -60,7 +60,7 @@ public class ItemStateToolTest {
         when(itemRegistry.getItem(ITEM_NAME)).thenReturn(item);
         when(item.getName()).thenReturn(ITEM_NAME);
         when(item.getState()).thenReturn(OnOffType.ON);
-        when(itemPermissionResolver.getPermission(item)).thenReturn(ItemPermission.READ_ONLY);
+        when(itemPermissionResolver.getPermission(item, CONTEXT.caller())).thenReturn(ItemPermission.READ_ONLY);
         when(timeZoneProvider.getTimeZone()).thenReturn(ZoneId.systemDefault());
 
         tool = new ItemStateTool(itemRegistry, itemPermissionResolver, timeZoneProvider);
@@ -112,7 +112,7 @@ public class ItemStateToolTest {
 
     @Test
     public void callThrowsLTEOnNotAccessible() {
-        when(itemPermissionResolver.getPermission(item)).thenReturn(ItemPermission.NO_ACCESS);
+        when(itemPermissionResolver.getPermission(item, CONTEXT.caller())).thenReturn(ItemPermission.NO_ACCESS);
         ToolException exception = assertThrows(ToolException.class,
                 () -> tool.call(Map.of("itemName", ITEM_NAME), CONTEXT));
         String message = exception.getMessage();

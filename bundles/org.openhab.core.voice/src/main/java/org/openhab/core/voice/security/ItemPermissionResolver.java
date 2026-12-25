@@ -15,6 +15,7 @@ package org.openhab.core.voice.security;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.items.Item;
+import org.openhab.core.tool.ToolCaller;
 
 /**
  * Defines a utility service to resolve the permission for an item for Human Language Interpreters.
@@ -68,6 +69,31 @@ public interface ItemPermissionResolver {
      * @return the item permission
      */
     ItemPermission getPermission(Item item);
+
+    /**
+     * Returns the {@link ItemPermission} for an item and a caller. Callers with full access, see
+     * {@link org.openhab.core.tool.ToolPermissions}, can use all items.
+     *
+     * @param item the item to check
+     * @param caller the caller
+     * @return the item permission
+     * @since 5.4.0
+     */
+    default ItemPermission getPermission(Item item, ToolCaller caller) {
+        return getPermission(item);
+    }
+
+    /**
+     * Returns whether an item is accessible for a caller, see {@link #getPermission(Item, ToolCaller)}.
+     *
+     * @param item the item to check
+     * @param caller the caller
+     * @return true if the item is accessible, false otherwise
+     * @since 5.4.0
+     */
+    default boolean isAccessible(Item item, ToolCaller caller) {
+        return getPermission(item, caller) != ItemPermission.NO_ACCESS;
+    }
 
     /**
      * Returns whether an item is accessible for {@link org.openhab.core.voice.text.HumanLanguageInterpreter}s.

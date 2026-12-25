@@ -35,6 +35,7 @@ import org.openhab.core.automation.handler.BaseTriggerModuleHandler;
 import org.openhab.core.automation.internal.RuleEngineImpl;
 import org.openhab.core.config.core.Configuration;
 import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolDeclinedException;
 import org.openhab.core.tool.ToolEffect;
@@ -62,7 +63,6 @@ public class ToolCallTriggerHandler extends BaseTriggerModuleHandler {
     static final String CFG_INPUTS = "inputs";
     static final String CFG_SENTENCES = "sentences";
     static final String CFG_EFFECT = "effect";
-    static final String CFG_ADMIN_ONLY = "adminOnly";
 
     static final String OUT_TOOL_CALL = "toolCall";
     static final String OUT_TEXT = "text";
@@ -84,7 +84,6 @@ public class ToolCallTriggerHandler extends BaseTriggerModuleHandler {
     private final List<ToolInput> inputs;
     private final List<String> sentences;
     private final ToolEffect effect;
-    private final boolean adminOnly;
 
     /**
      * Creates the handler.
@@ -105,7 +104,6 @@ public class ToolCallTriggerHandler extends BaseTriggerModuleHandler {
         sentences = lines(config.get(CFG_SENTENCES));
         inputs = withPlaceholderInputs(parseInputs(lines(config.get(CFG_INPUTS))), sentences);
         effect = parseEffect(config.get(CFG_EFFECT));
-        adminOnly = parseAdminOnly(config.get(CFG_ADMIN_ONLY));
     }
 
     @Override
@@ -301,18 +299,6 @@ public class ToolCallTriggerHandler extends BaseTriggerModuleHandler {
         }
     }
 
-    private static boolean parseAdminOnly(@Nullable Object config) {
-        if (config instanceof Boolean adminOnly) {
-            return adminOnly;
-        }
-        String adminOnly = config != null ? config.toString().trim() : "";
-        return switch (adminOnly.toLowerCase(Locale.ROOT)) {
-            case "true" -> true;
-            case "", "false" -> false;
-            default -> throw new IllegalArgumentException("Admin only must be true or false, not '" + adminOnly + "'");
-        };
-    }
-
     /**
      * The tool of a rule. It keeps the name, description and tags the rule had when the tool was created, as the tool
      * is created again when the rule changes.
@@ -370,8 +356,8 @@ public class ToolCallTriggerHandler extends BaseTriggerModuleHandler {
         }
 
         @Override
-        public boolean isAdminOnly() {
-            return adminOnly;
+        public ToolAccess getAccess() {
+            return ToolAccess.LIMITED;
         }
 
         @Override

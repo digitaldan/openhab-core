@@ -101,6 +101,7 @@ import org.openhab.core.storage.StorageService;
 import org.openhab.core.test.java.JavaOSGiTest;
 import org.openhab.core.thing.ThingRegistry;
 import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolExecutor;
@@ -766,14 +767,14 @@ public class AutomationIntegrationTest extends JavaOSGiTest {
     public void assertThatTheToolOfARuleFollowsTheRule() {
         ToolRegistry toolRegistry = Objects.requireNonNull(getService(ToolRegistry.class));
         ToolExecutor toolExecutor = Objects.requireNonNull(getService(ToolExecutor.class));
-        Rule rule = addResultRule(List.of(toolTrigger(false)), List.of(), List.of(resultAction("first", "reply")));
+        Rule rule = addResultRule(List.of(toolTrigger()), List.of(), List.of(resultAction("first", "reply")));
         String toolUID = "rule:" + rule.getUID();
 
         waitForAssert(() -> assertThat(toolRegistry.get(toolUID), is(notNullValue())), 3000, 100);
         Tool tool = Objects.requireNonNull(toolRegistry.get(toolUID));
         assertThat(tool.getDescription(null), is("Plays a station"));
         assertThat(tool.getSentences(null), contains("play {station}"));
-        assertThat(tool.isAdminOnly(), is(false));
+        assertThat(tool.getAccess(), is(ToolAccess.LIMITED));
         assertThat(toolExecutor.call(toolUID, Map.of("station", "Jazz"), TOOL_CONTEXT, false),
                 is(new ToolExecutor.Outcome(ToolExecutor.Outcome.Status.DONE, "Playing Jazz")));
 
@@ -783,13 +784,11 @@ public class AutomationIntegrationTest extends JavaOSGiTest {
         ruleEngine.setEnabled(rule.getUID(), true);
         waitForAssert(() -> assertThat(toolRegistry.get(toolUID), is(notNullValue())), 3000, 100);
 
-        ruleRegistry
-                .update(RuleBuilder.create(rule).withName("Radio").withTriggers(List.of(toolTrigger(true))).build());
+        ruleRegistry.update(RuleBuilder.create(rule).withName("Radio").withTriggers(List.of(toolTrigger())).build());
         waitForAssert(() -> {
             Tool updated = toolRegistry.get(toolUID);
             assertThat(updated, is(notNullValue()));
             assertThat(Objects.requireNonNull(updated).getLabel(null), is("Radio"));
-            assertThat(Objects.requireNonNull(updated).isAdminOnly(), is(true));
         }, 3000, 100);
 
         ruleRegistry.remove(rule.getUID());
@@ -803,8 +802,7 @@ public class AutomationIntegrationTest extends JavaOSGiTest {
         Condition lampIsOn = ModuleBuilder.createCondition().withId("lampIsOn").withTypeUID("core.ItemStateCondition")
                 .withConfiguration(new Configuration(Map.of("itemName", "myLampItem", "operator", "=", "state", "ON")))
                 .build();
-        Rule rule = addResultRule(List.of(toolTrigger(false)), List.of(lampIsOn),
-                List.of(resultAction("first", "reply")));
+        Rule rule = addResultRule(List.of(toolTrigger()), List.of(lampIsOn), List.of(resultAction("first", "reply")));
         String toolUID = "rule:" + rule.getUID();
         waitForAssert(() -> assertThat(toolRegistry.get(toolUID), is(notNullValue())), 3000, 100);
 
@@ -814,11 +812,10 @@ public class AutomationIntegrationTest extends JavaOSGiTest {
         ruleRegistry.remove(rule.getUID());
     }
 
-    private Trigger toolTrigger(boolean adminOnly) {
+    private Trigger toolTrigger() {
         return ModuleBuilder.createTrigger().withId("tool").withTypeUID("core.ToolCallTrigger")
-                .withConfiguration(new Configuration(
-                        Map.of("description", "Plays a station", "inputs", List.of("station | string | true"),
-                                "sentences", List.of("play {station}"), "adminOnly", adminOnly)))
+                .withConfiguration(new Configuration(Map.of("description", "Plays a station", "inputs",
+                        List.of("station | string | true"), "sentences", List.of("play {station}"))))
                 .build();
     }
 

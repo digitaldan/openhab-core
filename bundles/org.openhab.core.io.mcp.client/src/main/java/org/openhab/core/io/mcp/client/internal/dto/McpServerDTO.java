@@ -25,7 +25,7 @@ public class McpServerDTO {
     public String id;
     public String url;
     public boolean enabled;
-    public boolean adminOnly;
+    public boolean shared;
     public boolean alwaysConfirm;
     public String clientId;
     public boolean tokenSet;

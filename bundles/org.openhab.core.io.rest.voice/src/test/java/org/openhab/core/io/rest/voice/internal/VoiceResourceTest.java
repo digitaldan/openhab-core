@@ -54,6 +54,8 @@ import jakarta.ws.rs.core.SecurityContext;
 @NonNullByDefault
 public class VoiceResourceTest {
 
+    private static final ToolCaller ANONYMOUS_USER = new ToolCaller(ToolSource.MODEL, null, Set.of(Role.USER), null);
+
     private LocaleService localeService = mock(LocaleService.class);
     private AudioManager audioManager = mock(AudioManager.class);
     private VoiceManager voiceManager = mock(VoiceManager.class);
@@ -161,7 +163,7 @@ public class VoiceResourceTest {
         when(voiceManager.getDefaultHLIs()).thenReturn(List.of(hli));
         when(localeService.getLocale(null)).thenReturn(Locale.ENGLISH);
         when(voiceManager.interpret("Turn on the kitchen lights",
-                new InterpretationArguments("", "", "*", null, Locale.ENGLISH))).thenReturn("Done");
+                new InterpretationArguments("", "", "*", null, Locale.ENGLISH, ANONYMOUS_USER))).thenReturn("Done");
 
         InterpretationRequestDTO request = new InterpretationRequestDTO("Turn on the kitchen lights", null, null, null,
                 null);
@@ -180,8 +182,8 @@ public class VoiceResourceTest {
         HumanLanguageInterpreter hli = mock(HumanLanguageInterpreter.class);
         when(voiceManager.getDefaultHLIs()).thenReturn(List.of(hli));
         when(localeService.getLocale(null)).thenReturn(Locale.ENGLISH);
-        when(voiceManager.interpret("Hello", new InterpretationArguments("", "", "", null, Locale.ENGLISH)))
-                .thenReturn("Hi");
+        when(voiceManager.interpret("Hello",
+                new InterpretationArguments("", "", "", null, Locale.ENGLISH, ANONYMOUS_USER))).thenReturn("Hi");
 
         InterpretationRequestDTO request = new InterpretationRequestDTO("Hello", null, null, List.of(), null);
         Response response = voiceResource.interpret(null, request, anonymous);
@@ -204,9 +206,8 @@ public class VoiceResourceTest {
         HumanLanguageInterpreter hli = mock(HumanLanguageInterpreter.class);
         when(voiceManager.getHLIsByIds(List.of("standard", "gemini"))).thenReturn(List.of(hli));
         when(localeService.getLocale("en")).thenReturn(Locale.ENGLISH);
-        when(voiceManager.interpret("Turn on the kitchen lights",
-                new InterpretationArguments("standard,gemini", "conv-1", "tool1,tool2", "Kitchen", Locale.ENGLISH)))
-                .thenReturn("Lights turned on");
+        when(voiceManager.interpret("Turn on the kitchen lights", new InterpretationArguments("standard,gemini",
+                "conv-1", "tool1,tool2", "Kitchen", Locale.ENGLISH, ANONYMOUS_USER))).thenReturn("Lights turned on");
 
         InterpretationRequestDTO request = new InterpretationRequestDTO("Turn on the kitchen lights",
                 List.of("standard", "gemini"), "conv-1", List.of("tool1", "tool2"), "Kitchen");
@@ -270,9 +271,10 @@ public class VoiceResourceTest {
                 .interpret(null, new InterpretationRequestDTO("hello", null, conversationId, null, null), anonymous)
                 .getStatus());
 
-        verify(voiceManager).interpret("hello", new InterpretationArguments("system", conversationId, "*", null, null));
+        verify(voiceManager).interpret("hello",
+                new InterpretationArguments("system", conversationId, "*", null, null, ANONYMOUS_USER));
         verify(voiceManager, times(2)).interpret("hello",
-                new InterpretationArguments("", conversationId, "*", null, null));
+                new InterpretationArguments("", conversationId, "*", null, null, ANONYMOUS_USER));
     }
 
     @Test
@@ -332,9 +334,10 @@ public class VoiceResourceTest {
             assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
             assertTrue(String.valueOf(response.getEntity()).contains(message));
         }
-        verify(voiceManager).interpret("hello", new InterpretationArguments("system", conversationId, "*", null, null));
+        verify(voiceManager).interpret("hello",
+                new InterpretationArguments("system", conversationId, "*", null, null, ANONYMOUS_USER));
         verify(voiceManager, times(2)).interpret("hello",
-                new InterpretationArguments("", conversationId, "*", null, null));
+                new InterpretationArguments("", conversationId, "*", null, null, ANONYMOUS_USER));
     }
 
     @Test

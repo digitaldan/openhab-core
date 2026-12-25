@@ -37,10 +37,11 @@ public record ToolCaller(ToolSource source, @Nullable String user, Set<String> r
     }
 
     /**
-     * Creates a caller without an authenticated user and with the {@link Role#USER} role, e.g. for a voice dialog.
+     * Creates a caller without an authenticated user and without roles, e.g. for a voice dialog. What it may do depends
+     * on the "Implicit User Role" setting, see {@link ToolPermissions}.
      */
     public static ToolCaller anonymous(ToolSource source, @Nullable String client) {
-        return new ToolCaller(source, null, Set.of(Role.USER), client);
+        return new ToolCaller(source, null, Set.of(), client);
     }
 
     /**
