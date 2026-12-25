@@ -13,10 +13,14 @@
 package org.openhab.core.io.rest.voice.internal;
 
 import java.security.Principal;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -26,6 +30,7 @@ import org.openhab.core.audio.AudioManager;
 import org.openhab.core.audio.AudioSink;
 import org.openhab.core.audio.AudioSource;
 import org.openhab.core.auth.Role;
+import org.openhab.core.auth.UserRegistry;
 import org.openhab.core.io.rest.JSONResponse;
 import org.openhab.core.io.rest.LocaleService;
 import org.openhab.core.io.rest.RESTConstants;
@@ -36,6 +41,7 @@ import org.openhab.core.tool.ToolRegistry;
 import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.VoiceManager;
 import org.openhab.core.voice.dialog.trigger.ks.KSService;
+import org.openhab.core.voice.security.AudioSourceUsers;
 import org.openhab.core.voice.stt.STTService;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationArguments;
@@ -59,6 +65,7 @@ import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.security.RolesAllowed;
 import jakarta.ws.rs.Consumes;
@@ -67,6 +74,7 @@ import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.HeaderParam;
 import jakarta.ws.rs.POST;
+import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
@@ -105,6 +113,8 @@ public class VoiceResource implements RESTResource {
     private final VoiceManager voiceManager;
     private final ConversationManager conversationManager;
     private final ToolRegistry toolRegistry;
+    private final AudioSourceUsers audioSourceUsers;
+    private final UserRegistry userRegistry;
 
     @Activate
     public VoiceResource( //
@@ -112,12 +122,86 @@ public class VoiceResource implements RESTResource {
             final @Reference AudioManager audioManager, //
             final @Reference VoiceManager voiceManager, //
             final @Reference ConversationManager conversationManager, //
-            final @Reference ToolRegistry toolRegistry) {
+            final @Reference ToolRegistry toolRegistry, //
+            final @Reference AudioSourceUsers audioSourceUsers, //
+            final @Reference UserRegistry userRegistry) {
         this.localeService = localeService;
         this.audioManager = audioManager;
         this.voiceManager = voiceManager;
         this.conversationManager = conversationManager;
         this.toolRegistry = toolRegistry;
+        this.audioSourceUsers = audioSourceUsers;
+        this.userRegistry = userRegistry;
+    }
+
+    @GET
+    @Path("/audiosources/users")
+    @RolesAllowed({ Role.ADMIN })
+    @Produces(MediaType.APPLICATION_JSON)
+    @Operation(operationId = "getAudioSourceUsers", summary = "Get the users assigned to audio sources and the users that can be assigned. Audio sources that use the login of their device are left out.", security = {
+            @SecurityRequirement(name = "oauth2", scopes = { "admin" }) }, responses = {
+                    @ApiResponse(responseCode = "200", description = "OK", content = @Content(schema = @Schema(implementation = AudioSourceUsersDTO.class))) })
+    public Response getAudioSourceUsers(
+            @HeaderParam(HttpHeaders.ACCEPT_LANGUAGE) @Parameter(description = "language") @Nullable String language) {
+        Locale locale = localeService.getLocale(language);
+        Map<String, String> assigned = new TreeMap<>(audioSourceUsers.getAssignedUsers());
+        AudioSourceUsersDTO dto = new AudioSourceUsersDTO();
+        dto.sources = new ArrayList<>();
+        for (AudioSource source : audioManager.getAllSources()) {
+            String username = assigned.remove(source.getId());
+            if (source.getAuthentication() == null) {
+                dto.sources.add(sourceDTO(source.getId(), source.getLabel(locale), username, true));
+            }
+        }
+        assigned.forEach((id, username) -> dto.sources.add(sourceDTO(id, null, username, false)));
+        dto.users = userRegistry.getAll().stream().map(user -> {
+            AudioSourceUsersDTO.UserDTO userDTO = new AudioSourceUsersDTO.UserDTO();
+            userDTO.name = user.getName();
+            Set<String> roles = user.getRoles();
+            // missing in a users file edited by hand
+            userDTO.admin = roles != null && roles.contains(Role.ADMIN);
+            return userDTO;
+        }).sorted(Comparator.comparing(user -> user.name)).toList();
+        return Response.ok(dto).build();
+    }
+
+    private static AudioSourceUsersDTO.SourceDTO sourceDTO(String id, @Nullable String label, @Nullable String username,
+            boolean available) {
+        AudioSourceUsersDTO.SourceDTO dto = new AudioSourceUsersDTO.SourceDTO();
+        dto.id = id;
+        dto.label = label != null ? label : id;
+        dto.user = username;
+        dto.available = available;
+        return dto;
+    }
+
+    @PUT
+    @Path("/audiosources/{id}/user")
+    @RolesAllowed({ Role.ADMIN })
+    @Consumes(MediaType.TEXT_PLAIN)
+    @Operation(operationId = "setAudioSourceUser", summary = "Assign a user to an audio source. What is said to it is then done as this user.", security = {
+            @SecurityRequirement(name = "oauth2", scopes = { "admin" }) }, responses = {
+                    @ApiResponse(responseCode = "200", description = "OK"),
+                    @ApiResponse(responseCode = "400", description = "The user does not exist, or the audio source uses the login of its device") })
+    public Response setAudioSourceUser(@PathParam("id") @Parameter(description = "audio source ID") String id,
+            @Parameter(description = "username", required = true) String username) {
+        try {
+            audioSourceUsers.assignUser(id, username.trim());
+            return Response.ok(null, MediaType.TEXT_PLAIN).build();
+        } catch (IllegalArgumentException e) {
+            return JSONResponse.createErrorResponse(Status.BAD_REQUEST, e.getMessage());
+        }
+    }
+
+    @DELETE
+    @Path("/audiosources/{id}/user")
+    @RolesAllowed({ Role.ADMIN })
+    @Operation(operationId = "removeAudioSourceUser", summary = "Remove the user assigned to an audio source.", security = {
+            @SecurityRequirement(name = "oauth2", scopes = { "admin" }) }, responses = {
+                    @ApiResponse(responseCode = "200", description = "OK") })
+    public Response removeAudioSourceUser(@PathParam("id") @Parameter(description = "audio source ID") String id) {
+        audioSourceUsers.removeUser(id);
+        return Response.ok(null, MediaType.TEXT_PLAIN).build();
     }
 
     @GET

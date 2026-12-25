@@ -30,6 +30,7 @@ import org.openhab.core.audio.AudioFormat;
 import org.openhab.core.audio.AudioSource;
 import org.openhab.core.audio.AudioStream;
 import org.openhab.core.audio.PipedAudioStream;
+import org.openhab.core.auth.Authentication;
 import org.openhab.core.common.ThreadPoolManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -54,6 +55,7 @@ public class PCMWebSocketAudioSource implements AudioSource {
     private final String sourceId;
     private final String sourceLabel;
     private final PCMWebSocketConnection websocket;
+    private final Authentication authentication;
     private @Nullable PipedOutputStream sourceAudioPipedOutput;
     private @Nullable PipedInputStream sourceAudioPipedInput;
     private @Nullable InputStream sourceAudioStream;
@@ -62,10 +64,12 @@ public class PCMWebSocketAudioSource implements AudioSource {
     private final ScheduledExecutorService scheduler = ThreadPoolManager.getScheduledPool("pcm-audio-source");
     private byte @Nullable [] streamId;
 
-    public PCMWebSocketAudioSource(String id, String label, PCMWebSocketConnection websocket) {
+    public PCMWebSocketAudioSource(String id, String label, PCMWebSocketConnection websocket,
+            Authentication authentication) {
         this.sourceId = id;
         this.sourceLabel = label;
         this.websocket = websocket;
+        this.authentication = authentication;
     }
 
     @Override
@@ -76,6 +80,11 @@ public class PCMWebSocketAudioSource implements AudioSource {
     @Override
     public String getLabel(@Nullable Locale locale) {
         return this.sourceLabel;
+    }
+
+    @Override
+    public @Nullable Authentication getAuthentication() {
+        return authentication;
     }
 
     @Override

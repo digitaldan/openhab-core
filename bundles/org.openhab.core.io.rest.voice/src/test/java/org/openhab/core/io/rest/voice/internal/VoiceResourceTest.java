@@ -15,10 +15,12 @@ package org.openhab.core.io.rest.voice.internal;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import java.lang.reflect.Method;
 import java.security.Principal;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -29,19 +31,25 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openhab.core.audio.AudioManager;
+import org.openhab.core.audio.AudioSource;
+import org.openhab.core.auth.Authentication;
+import org.openhab.core.auth.GenericUser;
 import org.openhab.core.auth.Role;
+import org.openhab.core.auth.UserRegistry;
 import org.openhab.core.io.rest.LocaleService;
 import org.openhab.core.tool.Tool;
 import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolRegistry;
 import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.VoiceManager;
+import org.openhab.core.voice.security.AudioSourceUsers;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationArguments;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationManager;
 
+import jakarta.annotation.security.RolesAllowed;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
@@ -61,11 +69,52 @@ public class VoiceResourceTest {
     private VoiceManager voiceManager = mock(VoiceManager.class);
     private ConversationManager conversationManager = mock(ConversationManager.class);
     private ToolRegistry toolRegistry = mock(ToolRegistry.class);
+    private AudioSourceUsers audioSourceUsers = mock(AudioSourceUsers.class);
+    private UserRegistry userRegistry = mock(UserRegistry.class);
 
     private VoiceResource voiceResource = new VoiceResource(localeService, audioManager, voiceManager,
-            conversationManager, toolRegistry);
+            conversationManager, toolRegistry, audioSourceUsers, userRegistry);
 
     private SecurityContext anonymous = securityContext(null, Role.USER);
+
+    @Test
+    public void listsAudioSourcesWithoutTheirOwnLogin() {
+        AudioSource mic = mock(AudioSource.class);
+        when(mic.getId()).thenReturn("mic");
+        when(mic.getLabel(any())).thenReturn("Microphone");
+        AudioSource browser = mock(AudioSource.class);
+        when(browser.getId()).thenReturn("browser");
+        when(browser.getAuthentication()).thenReturn(new Authentication("alice", Role.USER));
+        when(audioManager.getAllSources()).thenReturn(Set.of(mic, browser));
+        when(audioSourceUsers.getAssignedUsers()).thenReturn(Map.of("mic", "kitchen", "unplugged", "admin"));
+        when(userRegistry.getAll()).thenReturn(
+                List.of(new GenericUser("kitchen", Set.of(Role.USER)), new GenericUser("admin", Set.of(Role.ADMIN))));
+
+        AudioSourceUsersDTO dto = (AudioSourceUsersDTO) voiceResource.getAudioSourceUsers(null).getEntity();
+
+        assertEquals(List.of("mic Microphone kitchen true", "unplugged unplugged admin false"), dto.sources.stream()
+                .map(source -> source.id + " " + source.label + " " + source.user + " " + source.available).toList());
+        assertEquals(List.of("admin true", "kitchen false"),
+                dto.users.stream().map(user -> user.name + " " + user.admin).toList());
+    }
+
+    @Test
+    public void refusesToAssignAnUnknownUser() {
+        doThrow(new IllegalArgumentException("unknown")).when(audioSourceUsers).assignUser("mic", "nobody");
+
+        assertEquals(400, voiceResource.setAudioSourceUser("mic", "nobody").getStatus());
+        assertEquals(200, voiceResource.setAudioSourceUser("mic", "kitchen").getStatus());
+    }
+
+    @Test
+    public void onlyAdministratorsManageAudioSourceUsers() {
+        for (Method method : VoiceResource.class.getMethods()) {
+            if (method.getName().contains("AudioSourceUser")) {
+                assertArrayEquals(new String[] { Role.ADMIN },
+                        Objects.requireNonNull(method.getAnnotation(RolesAllowed.class)).value());
+            }
+        }
+    }
 
     @SuppressWarnings("unchecked")
     @Test
