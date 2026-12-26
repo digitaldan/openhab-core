@@ -43,6 +43,7 @@ import org.openhab.core.tool.ToolInput;
 import org.openhab.core.tool.ToolRegistry;
 import org.openhab.core.tool.ToolSentence;
 import org.openhab.core.tool.ToolSource;
+import org.openhab.core.voice.security.ItemPermissionResolver;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
@@ -101,16 +102,19 @@ public class SentenceInterpreter implements HumanLanguageInterpreter {
     private final ToolConfirmations confirmations;
     private final ItemRegistry itemRegistry;
     private final MetadataRegistry metadataRegistry;
+    private final ItemPermissionResolver itemPermissionResolver;
 
     @Activate
     public SentenceInterpreter(final @Reference ToolRegistry toolRegistry, final @Reference ToolExecutor toolExecutor,
             final @Reference ToolConfirmations confirmations, final @Reference ItemRegistry itemRegistry,
-            final @Reference MetadataRegistry metadataRegistry) {
+            final @Reference MetadataRegistry metadataRegistry,
+            final @Reference ItemPermissionResolver itemPermissionResolver) {
         this.toolRegistry = toolRegistry;
         this.toolExecutor = toolExecutor;
         this.confirmations = confirmations;
         this.itemRegistry = itemRegistry;
         this.metadataRegistry = metadataRegistry;
+        this.itemPermissionResolver = itemPermissionResolver;
     }
 
     @Override
@@ -173,7 +177,8 @@ public class SentenceInterpreter implements HumanLanguageInterpreter {
         List<Candidate> candidates = getCandidates(caller, locale, selected);
         String conversationId = conversation != null && !conversation.getId().isBlank() ? conversation.getId() : null;
         Map<String, List<String>> locationNames = candidates.stream().anyMatch(
-                c -> c.sentence().getPlaceholders().contains(ToolSentence.LOCATION)) ? getLocationNames() : Map.of();
+                c -> c.sentence().getPlaceholders().contains(ToolSentence.LOCATION)) ? getLocationNames(caller)
+                        : Map.of();
         Set<String> declined = new HashSet<>();
         for (Candidate candidate : candidates) {
             Tool tool = candidate.tool();
@@ -257,12 +262,12 @@ public class SentenceInterpreter implements HumanLanguageInterpreter {
     }
 
     /**
-     * Returns the label and synonyms of each location Item, by Item name.
+     * Returns the label and synonyms of each location Item the caller may access, by Item name.
      */
-    private Map<String, List<String>> getLocationNames() {
+    private Map<String, List<String>> getLocationNames(ToolCaller caller) {
         Map<String, List<String>> locationNames = new LinkedHashMap<>();
         for (Item item : itemRegistry.getAll()) {
-            if (SemanticTags.getLocation(item) == null) {
+            if (SemanticTags.getLocation(item) == null || !itemPermissionResolver.isAccessible(item, caller)) {
                 continue;
             }
             List<String> names = new ArrayList<>();

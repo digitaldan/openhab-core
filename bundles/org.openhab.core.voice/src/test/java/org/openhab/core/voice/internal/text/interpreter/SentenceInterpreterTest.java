@@ -29,6 +29,8 @@ import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -50,6 +52,7 @@ import org.openhab.core.tool.ToolInput;
 import org.openhab.core.tool.ToolInputType;
 import org.openhab.core.tool.ToolRegistry;
 import org.openhab.core.tool.ToolSource;
+import org.openhab.core.voice.security.ItemPermissionResolver;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
 import org.openhab.core.voice.text.InterpreterReply;
@@ -78,6 +81,7 @@ public class SentenceInterpreterTest {
     private @Mock @NonNullByDefault({}) ToolExecutor toolExecutor;
     private @Mock @NonNullByDefault({}) ItemRegistry itemRegistry;
     private @Mock @NonNullByDefault({}) MetadataRegistry metadataRegistry;
+    private @Mock @NonNullByDefault({}) ItemPermissionResolver itemPermissionResolver;
     private @Mock @NonNullByDefault({}) Clock clock;
 
     private final List<Tool> tools = new ArrayList<>();
@@ -90,13 +94,14 @@ public class SentenceInterpreterTest {
                 location("FamilyRoom", "Family Room")));
         MetadataKey synonyms = new MetadataKey("synonyms", "FamilyRoom");
         when(metadataRegistry.get(synonyms)).thenReturn(new Metadata(synonyms, "den,lounge", null));
+        when(itemPermissionResolver.isAccessible(any(), any())).thenReturn(true);
         when(toolRegistry.getTools(any(), any())).thenReturn(tools);
         when(toolExecutor.call(any(), any(), any(), anyBoolean())).thenReturn(new Outcome(Status.DONE, ""));
         when(clock.instant()).thenReturn(NOW);
 
         confirmations = new ToolConfirmations(clock);
-        interpreter = new SentenceInterpreter(toolRegistry, toolExecutor, confirmations, itemRegistry,
-                metadataRegistry);
+        interpreter = new SentenceInterpreter(toolRegistry, toolExecutor, confirmations, itemRegistry, metadataRegistry,
+                itemPermissionResolver);
     }
 
     @Test
@@ -373,6 +378,64 @@ public class SentenceInterpreterTest {
 
         assertEquals("Kitchen", calledContext("heat").locationItem());
         assertEquals(Map.of(), calledInputs("heat"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "warm up the family room", "warm up the den", "warm up the cellar" })
+    public void aHiddenLocationIsLikeAMissingOne(String text) {
+        hide("FamilyRoom");
+        addTool("heat", List.of(new ToolInput("location", ToolInputType.STRING, "the room", true)),
+                "warm up the {location}");
+
+        InterpretationException e = assertThrows(InterpretationException.class,
+                () -> interpreter.interpret(Locale.ENGLISH, text));
+
+        assertEquals("Sorry, I didn't get that.", e.getMessage());
+        verifyNoInteractions(toolExecutor);
+    }
+
+    @Test
+    public void aHiddenLocationIsNotTakenFromTheEndOfARequest() throws Exception {
+        hide("Kitchen");
+        addTool("radio", List.of(STATION), STATION_SENTENCE);
+
+        interpreter.interpret(Locale.ENGLISH, "play Top Hits in the kitchen");
+
+        assertEquals(Map.of("station", "Top Hits in the kitchen"), calledInputs("radio"));
+        assertNull(calledContext("radio").locationItem());
+    }
+
+    @Test
+    public void aHiddenLocationDoesNotTakeTheNameOfAnotherOne() throws Exception {
+        when(itemRegistry.getAll()).thenReturn(
+                List.of(location("UpstairsBathroom", "Bathroom"), location("DownstairsBathroom", "Bathroom")));
+        hide("UpstairsBathroom");
+        addTool("heat", List.of(), "warm up the {location}");
+
+        interpreter.interpret(Locale.ENGLISH, "warm up the bathroom");
+
+        assertEquals("DownstairsBathroom", calledContext("heat").locationItem());
+    }
+
+    @Test
+    public void locationsAreCheckedForTheCallerOfTheRequest() throws Exception {
+        ToolCaller eve = new ToolCaller(ToolSource.MODEL, "eve", Set.of(Role.USER), "dialog");
+        ToolCaller asSentence = new ToolCaller(ToolSource.SENTENCE, "eve", Set.of(Role.USER), "dialog");
+        when(itemPermissionResolver.isAccessible(any(), any())).thenReturn(false);
+        when(itemPermissionResolver.isAccessible(argThat(item -> "Office".equals(item.getName())), eq(asSentence)))
+                .thenReturn(true);
+        addTool("heat", List.of(), "warm up the {location}");
+        Conversation conversation = new Conversation("chat");
+
+        assertThrows(InterpretationException.class, () -> say(conversation, "warm up the kitchen", eve, true));
+        say(conversation, "warm up the office", eve, true);
+
+        assertEquals("Office", calledContext("heat").locationItem());
+    }
+
+    private void hide(String itemName) {
+        when(itemPermissionResolver.isAccessible(argThat(item -> itemName.equals(item.getName())), any()))
+                .thenReturn(false);
     }
 
     private void addUnlock() {
