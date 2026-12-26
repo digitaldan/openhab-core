@@ -806,10 +806,10 @@ public class StandardInterpreterTest {
 
         MetadataKey key = new MetadataKey(VOICE_SYSTEM_NAMESPACE, alarmItem.getName());
         HashMap<String, Object> configuration = new HashMap<>();
-        configuration.put(PERMISSION_PROPERTY, ItemPermission.NO_ACCESS.name());
+        configuration.put(PERMISSION_PROPERTY, ItemPermission.READ_ONLY.name());
         lenient().when(metadataRegistryMock.get(key)).thenReturn(new Metadata(key, "", configuration));
 
-        // Should throw exception because the command to the group would be forwarded to the denied member
+        // Should throw exception because the command to the group would be forwarded to the read-only member
         UnrecoverableInterpretationException exception = assertThrows(UnrecoverableInterpretationException.class,
                 () -> standardInterpreter.interpret(Locale.ENGLISH, "turn on house"));
         assertEquals(readOnlyMessage(Locale.ENGLISH), exception.getMessage());

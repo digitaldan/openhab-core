@@ -34,6 +34,9 @@ import org.openhab.core.tool.ToolCaller;
  * <li>Group members: As a command sent to a group is forwarded to all of its members, a group that would be
  * {@link ItemPermission#READ_WRITE} according to the rules above is only {@link ItemPermission#READ_ONLY} if any of its
  * (nested) members is not {@link ItemPermission#READ_WRITE}.</li>
+ * <li>Groups with a function: As the state of such a group is calculated from the states of its members, the group is
+ * {@link ItemPermission#NO_ACCESS} if any of its (nested) members is. This does not change what its members
+ * inherit.</li>
  * </ul>
  *
  * @author Florian Hotze - Initial contribution

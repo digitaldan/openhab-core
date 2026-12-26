@@ -417,6 +417,99 @@ public class ItemPermissionResolverImplTest {
     }
 
     @Test
+    public void testGroupWithFunctionAndNoAccessMemberIsNotAccessible() {
+        itemAccessResolver.modified(
+                Map.of(VoiceConfigurationConstants.CONFIG_IMPLICIT_ITEM_PERMISSION, ItemPermission.READ_WRITE.name()));
+
+        GroupItem group = new GroupItem("Group", new SwitchItem("Base"));
+        SwitchItem deniedItem = new SwitchItem("DeniedItem");
+        group.addMember(item);
+        group.addMember(deniedItem);
+        lenient().when(itemRegistry.get("Group")).thenReturn(group);
+        stubMetadata("DeniedItem", ItemPermission.NO_ACCESS);
+
+        // The state of the group is calculated from the state of the denied member.
+        assertFalse(itemAccessResolver.isAccessible(group));
+        assertEquals(new ItemPermissionDetails(ItemPermission.NO_ACCESS, deniedItem.getName()),
+                itemAccessResolver.getItemPermissionDetails(group));
+        assertEquals(ItemPermission.READ_WRITE, itemAccessResolver.getPermission(item));
+
+        ToolCaller caller = ToolCaller.anonymous(ToolSource.MODEL, null);
+        when(toolPermissions.hasAccess(caller)).thenReturn(true);
+        assertFalse(itemAccessResolver.isAccessible(group, caller));
+        assertEquals(ItemPermission.NO_ACCESS, itemAccessResolver.getPermission(group, caller));
+
+        when(toolPermissions.hasFullAccess(caller)).thenReturn(true);
+        assertTrue(itemAccessResolver.isAccessible(group, caller));
+        assertEquals(ItemPermission.READ_WRITE, itemAccessResolver.getPermission(group, caller));
+    }
+
+    @Test
+    public void testGroupWithFunctionAndNoAccessMemberDoesNotChangeWhatMembersInherit() {
+        itemAccessResolver.modified(
+                Map.of(VoiceConfigurationConstants.CONFIG_IMPLICIT_ITEM_PERMISSION, ItemPermission.NO_ACCESS.name()));
+
+        GroupItem group = new GroupItem("Group", new SwitchItem("Base"));
+        SwitchItem deniedItem = new SwitchItem("DeniedItem");
+        group.addMember(item);
+        group.addMember(deniedItem);
+        lenient().when(itemRegistry.get("Group")).thenReturn(group);
+        stubMetadata("Group", ItemPermission.READ_WRITE);
+
+        assertEquals(ItemPermission.READ_WRITE, itemAccessResolver.getPermission(group));
+
+        stubMetadata("DeniedItem", ItemPermission.NO_ACCESS);
+
+        // The restriction of the member has priority over the explicit configuration of the group.
+        assertFalse(itemAccessResolver.isAccessible(group));
+        assertEquals(ItemPermission.NO_ACCESS, itemAccessResolver.getPermission(group));
+        assertEquals(new ItemPermissionDetails(ItemPermission.READ_WRITE, group.getName()),
+                itemAccessResolver.getItemPermissionDetails(item));
+    }
+
+    @Test
+    public void testGroupWithFunctionAndReadOnlyMemberIsReadOnly() {
+        itemAccessResolver.modified(
+                Map.of(VoiceConfigurationConstants.CONFIG_IMPLICIT_ITEM_PERMISSION, ItemPermission.READ_WRITE.name()));
+
+        GroupItem group = new GroupItem("Group", new SwitchItem("Base"));
+        group.addMember(item);
+        lenient().when(itemRegistry.get("Group")).thenReturn(group);
+        stubMetadata(item.getName(), ItemPermission.READ_ONLY);
+
+        assertTrue(itemAccessResolver.isAccessible(group));
+        assertEquals(new ItemPermissionDetails(ItemPermission.READ_ONLY, item.getName()),
+                itemAccessResolver.getItemPermissionDetails(group));
+    }
+
+    @Test
+    public void testGroupWithFunctionAndNestedNoAccessMemberIsNotAccessible() {
+        itemAccessResolver.modified(
+                Map.of(VoiceConfigurationConstants.CONFIG_IMPLICIT_ITEM_PERMISSION, ItemPermission.READ_WRITE.name()));
+
+        GroupItem outerGroup = new GroupItem("OuterGroup", new SwitchItem("Base"));
+        GroupItem innerGroup = new GroupItem("InnerGroup");
+        outerGroup.addMember(new SwitchItem("OtherItem"));
+        outerGroup.addMember(innerGroup);
+        innerGroup.addMember(outerGroup); // Circular
+        innerGroup.addMember(item);
+        lenient().when(itemRegistry.get("OuterGroup")).thenReturn(outerGroup);
+        lenient().when(itemRegistry.get("InnerGroup")).thenReturn(innerGroup);
+
+        assertTrue(itemAccessResolver.isAccessible(outerGroup));
+        assertEquals(ItemPermission.READ_WRITE, itemAccessResolver.getPermission(outerGroup));
+
+        stubMetadata(item.getName(), ItemPermission.NO_ACCESS);
+
+        assertFalse(itemAccessResolver.isAccessible(outerGroup));
+        assertEquals(new ItemPermissionDetails(ItemPermission.NO_ACCESS, item.getName()),
+                itemAccessResolver.getItemPermissionDetails(outerGroup));
+        // The inner group has no function, so it has no state that could show the state of the denied member.
+        assertTrue(itemAccessResolver.isAccessible(innerGroup));
+        assertEquals(ItemPermission.READ_ONLY, itemAccessResolver.getPermission(innerGroup));
+    }
+
+    @Test
     public void testIsAccessibleDoesNotResolveGroupMembers() {
         GroupItem group = spy(new GroupItem("Group"));
         group.addMember(item);

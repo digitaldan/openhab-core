@@ -177,21 +177,30 @@ public class ItemPermissionResolverImpl implements ItemPermissionResolver {
 
     @Override
     public boolean isAccessible(Item item) {
-        // the group-member rule only turns READ_WRITE into READ_ONLY, so the members don't need to be resolved
-        return resolveOwnOrInheritedAccess(item, implicitPermission).permission() != ItemPermission.NO_ACCESS;
+        ItemPermission implicitPermission = this.implicitPermission;
+        // the rule for commands only turns READ_WRITE into READ_ONLY, so it does not need to be resolved
+        return resolveOwnOrInheritedAccess(item, implicitPermission).permission() != ItemPermission.NO_ACCESS
+                && resolveHiddenMember(item, implicitPermission) == null;
     }
 
     @Override
     public ItemPermissionDetails getItemPermissionDetails(Item item) {
         ItemPermission implicitPermission = this.implicitPermission;
         ItemPermissionDetails details = resolveOwnOrInheritedAccess(item, implicitPermission);
+        if (details.permission() == ItemPermission.NO_ACCESS) {
+            return details;
+        }
+        ItemPermissionDetails hiddenMember = resolveHiddenMember(item, implicitPermission);
+        if (hiddenMember != null) {
+            return hiddenMember;
+        }
         if (details.permission() == ItemPermission.READ_WRITE && item instanceof GroupItem groupItem) {
             // a command sent to a group is forwarded to all of its members, so a group must not be writable if any of
             // its (nested) members is not
             Set<String> visitedGroups = new HashSet<>();
             visitedGroups.add(groupItem.getName());
             ItemPermissionDetails memberRestriction = resolveMemberRestriction(groupItem, implicitPermission,
-                    visitedGroups);
+                    ItemPermission.READ_ONLY, visitedGroups);
             if (memberRestriction != null) {
                 return memberRestriction;
             }
@@ -200,21 +209,34 @@ public class ItemPermissionResolverImpl implements ItemPermissionResolver {
     }
 
     /**
-     * Resolves the restriction caused by the first member, depth-first, of the group and its nested groups that is not
-     * writable. Nested groups that were already visited are skipped.
+     * Resolves the restriction of a group with a function that has a (nested) member without access. The state of such
+     * a group is calculated from the states of its members, so the group must not be accessible either.
+     */
+    private @Nullable ItemPermissionDetails resolveHiddenMember(Item item, ItemPermission implicitPermission) {
+        if (item instanceof GroupItem groupItem && groupItem.getFunction() != null) {
+            Set<String> visitedGroups = new HashSet<>();
+            visitedGroups.add(groupItem.getName());
+            return resolveMemberRestriction(groupItem, implicitPermission, ItemPermission.NO_ACCESS, visitedGroups);
+        }
+        return null;
+    }
+
+    /**
+     * Resolves the restriction caused by the first member, depth-first, of the group and its nested groups that has the
+     * given permission or less. Nested groups that were already visited are skipped.
      */
     private @Nullable ItemPermissionDetails resolveMemberRestriction(GroupItem groupItem,
-            ItemPermission implicitPermission, Set<String> visitedGroups) {
+            ItemPermission implicitPermission, ItemPermission restriction, Set<String> visitedGroups) {
         for (Item member : groupItem.getMembers()) {
             ItemPermissionDetails memberDetails = resolveOwnOrInheritedAccess(member, implicitPermission);
-            if (memberDetails.permission() != ItemPermission.READ_WRITE) {
-                return new ItemPermissionDetails(ItemPermission.READ_ONLY, memberDetails.source());
+            if (memberDetails.permission().ordinal() <= restriction.ordinal()) {
+                return new ItemPermissionDetails(restriction, memberDetails.source());
             }
             if (member instanceof GroupItem memberGroup && visitedGroups.add(member.getName())) {
-                ItemPermissionDetails restriction = resolveMemberRestriction(memberGroup, implicitPermission,
+                ItemPermissionDetails nested = resolveMemberRestriction(memberGroup, implicitPermission, restriction,
                         visitedGroups);
-                if (restriction != null) {
-                    return restriction;
+                if (nested != null) {
+                    return nested;
                 }
             }
         }
