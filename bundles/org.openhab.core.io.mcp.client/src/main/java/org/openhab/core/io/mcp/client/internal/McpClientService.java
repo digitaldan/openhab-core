@@ -105,7 +105,7 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
     static final String CONFIG_URI = "system:mcpclient";
     static final String KEY_CLIENT_DOCUMENT = "clientDocument";
     static final String KEY_CLOUD_URL = "cloudUrl";
-    static final String DEFAULT_CLOUD_URL = "https://myopenhab.org";
+    static final String DEFAULT_CLOUD_URL = "https://mcp-client.myopenhab.org";
     static final String SERVER_STORAGE = "mcp_servers";
     static final String OAUTH_STORAGE = "mcp_oauth";
 

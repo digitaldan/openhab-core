@@ -489,20 +489,20 @@ public class McpClientServiceTest extends JavaTest {
 
         String loginUrl = service.startLogin("search", CALLBACK_URL);
 
-        assertTrue(loginUrl.startsWith(CLOUD_URL + "/oauth-client/start#"), loginUrl);
+        assertTrue(loginUrl.startsWith(CLOUD_URL + "/mcp-client/start#"), loginUrl);
         Map<String, String> fragment = parameters(URI.create(loginUrl).getRawFragment());
         assertEquals(CALLBACK_URL, fragment.get("return"));
         String authorize = Objects.requireNonNull(fragment.get("authorize"));
         assertTrue(authorize.startsWith(HTTPS_AUTHORIZE_URL + "?"), authorize);
         Map<String, String> query = query(authorize);
-        assertEquals(CLOUD_URL + "/oauth-client/openhab.json", query.get("client_id"));
-        assertEquals(CLOUD_URL + "/oauth-client/return", query.get("redirect_uri"));
+        assertEquals(CLOUD_URL + "/mcp-client/openhab.json", query.get("client_id"));
+        assertEquals(CLOUD_URL + "/mcp-client/return", query.get("redirect_uri"));
         assertEquals(List.of(), authorizationServer.registrations);
 
         finishLogin(query);
 
         waitForAssert(() -> assertEquals(2, uids().size()));
-        assertEquals(CLOUD_URL + "/oauth-client/return",
+        assertEquals(CLOUD_URL + "/mcp-client/return",
                 authorizationServer.tokenRequests.getFirst().parameters().get("redirect_uri"));
     }
 

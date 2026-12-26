@@ -116,9 +116,9 @@ class McpOAuth {
 
     static final Duration LOGIN_TIMEOUT = Duration.ofMinutes(10);
     static final int MAX_PENDING_LOGINS = 20;
-    static final String CLIENT_DOCUMENT_PATH = "/oauth-client/openhab.json";
-    static final String START_PATH = "/oauth-client/start";
-    static final String RETURN_PATH = "/oauth-client/return";
+    static final String CLIENT_DOCUMENT_PATH = "/mcp-client/openhab.json";
+    static final String START_PATH = "/mcp-client/start";
+    static final String RETURN_PATH = "/mcp-client/return";
 
     private static final String HANDLE_PREFIX = "mcp-client:";
     private static final String LOGIN_HANDLE_PREFIX = "mcp-client-login:";
@@ -163,7 +163,8 @@ class McpOAuth {
      * Sets the address of openHAB Cloud, whose client metadata document is used to log in to servers that accept
      * one.
      *
-     * @param cloudUrl the address, such as {@code https://myopenhab.org}, or {@code null} not to use a document
+     * @param cloudUrl the address, such as {@code https://mcp-client.myopenhab.org}, or {@code null} not to use a
+     *            document
      */
     void setCloudUrl(@Nullable String cloudUrl) {
         this.cloudUrl = cloudUrl == null || cloudUrl.isBlank() ? null : cloudUrl.strip().replaceAll("/+$", "");

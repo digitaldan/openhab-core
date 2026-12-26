@@ -20,9 +20,10 @@
 		<parameter name="cloudUrl" type="text">
 			<context>url</context>
 			<label>openHAB Cloud Address</label>
-			<description>The address of the openHAB Cloud that serves openHAB's client document. Change it only if you run your
-				own openHAB Cloud.</description>
-			<default>https://myopenhab.org</default>
+			<description>The address at which openHAB Cloud serves openHAB's client document. Change it only if you run your
+				own
+				openHAB Cloud.</description>
+			<default>https://mcp-client.myopenhab.org</default>
 			<advanced>true</advanced>
 		</parameter>
 	</config-description>
