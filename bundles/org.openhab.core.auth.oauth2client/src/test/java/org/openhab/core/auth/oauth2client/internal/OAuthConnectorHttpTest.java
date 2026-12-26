@@ -16,7 +16,11 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
 import org.eclipse.jetty.client.HttpClient;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.io.Content;
@@ -30,6 +34,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openhab.core.auth.client.oauth2.OAuthHttpException;
 import org.openhab.core.auth.client.oauth2.OAuthResponseException;
 import org.openhab.core.io.net.http.HttpClientFactory;
@@ -45,6 +50,9 @@ class OAuthConnectorHttpTest {
     private volatile int status = 200;
     private volatile String body = "";
     private volatile boolean challenge;
+    // Where the token endpoint redirects to, if set.
+    private volatile @Nullable String location;
+    private final List<String> requestedPaths = new CopyOnWriteArrayList<>();
 
     private @NonNullByDefault({}) Server server;
     private @NonNullByDefault({}) String tokenUrl;
@@ -60,7 +68,16 @@ class OAuthConnectorHttpTest {
             @Override
             @NonNullByDefault({})
             public boolean handle(org.eclipse.jetty.server.Request request, Response response, Callback callback) {
-                response.setStatus(status);
+                String path = request.getHttpURI().getPath();
+                requestedPaths.add(path);
+                String location = OAuthConnectorHttpTest.this.location;
+                if (location != null && "/token".equals(path)) {
+                    response.setStatus(status);
+                    response.getHeaders().put(HttpHeader.LOCATION, location);
+                    callback.succeeded();
+                    return true;
+                }
+                response.setStatus(location != null ? 200 : status);
                 response.getHeaders().put(HttpHeader.CONTENT_TYPE, "application/json");
                 if (challenge) {
                     response.getHeaders().put(HttpHeader.WWW_AUTHENTICATE, "Basic realm=\"token\"");
@@ -135,6 +152,20 @@ class OAuthConnectorHttpTest {
                 () -> connector.grantTypeRefreshToken(tokenUrl, "refresh", "client", null, null, false));
 
         assertEquals(status, exception.getStatusCode());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 301, 302, 303, 307, 308 })
+    void doesNotFollowARedirect(int status) {
+        this.status = status;
+        location = tokenUrl.replace("/token", "/elsewhere");
+        body = "{\"access_token\":\"token\",\"token_type\":\"Bearer\"}";
+
+        OAuthHttpException exception = assertThrows(OAuthHttpException.class, () -> connector
+                .grantTypeAuthorizationCode(tokenUrl, "code", "client", "secret", "https://cb", false, "verifier"));
+
+        assertEquals(status, exception.getStatusCode());
+        assertEquals(List.of("/token"), requestedPaths);
     }
 
     @Test

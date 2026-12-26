@@ -374,8 +374,9 @@ public class OAuthConnector {
     }
 
     private Request getMethod(HttpClient httpClient, String tokenUrl) {
-        Request request = httpClient.newRequest(tokenUrl).method(HttpMethod.POST).timeout(TIMEOUT_SECONDS,
-                TimeUnit.SECONDS);
+        // A redirect is not followed, so that the grant and the client secret only go to the token URL.
+        Request request = httpClient.newRequest(tokenUrl).method(HttpMethod.POST).followRedirects(false)
+                .timeout(TIMEOUT_SECONDS, TimeUnit.SECONDS);
         request.headers(f -> {
             f.add(HttpHeader.ACCEPT, "application/json");
             f.add(HttpHeader.ACCEPT_CHARSET, StandardCharsets.UTF_8.name());
