@@ -22,6 +22,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
@@ -39,6 +40,7 @@ import org.openhab.core.auth.Authentication;
 import org.openhab.core.auth.AuthenticationException;
 import org.openhab.core.auth.AuthenticationProvider;
 import org.openhab.core.auth.ManagedUser;
+import org.openhab.core.auth.PendingToken;
 import org.openhab.core.auth.Role;
 import org.openhab.core.auth.UserRegistry;
 import org.openhab.core.auth.UserSession;
@@ -368,6 +370,21 @@ public class AuthorizePageServletTest {
         assertTrue(page.contains("<meta http-equiv=\"refresh\" content=\"0;url=" + CLAUDE + "?code="));
         assertTrue(page.contains("<a href=\"" + CLAUDE + "?code="));
         assertTrue(page.contains("&amp;state=xyz"));
+    }
+
+    /** What the site asked for is "admin", see {@link #params}. */
+    @ParameterizedTest
+    @CsvSource({ CLAUDE + ",mcp", "https://myopenhab.org,admin" })
+    public void anExternalSiteOnlyGetsAccessToTheMcpServer(String redirectUri, String scope) throws Exception {
+        givenUser("bob", Role.ADMIN);
+        HttpServletRequest req = loginRequest("bob", "claude.ai");
+        req.getParameterMap().put("redirect_uri", new String[] { redirectUri });
+        req.getParameterMap().put("client_id", new String[] { redirectUri });
+
+        servlet(true).doPost(req, response(new StringWriter()));
+
+        PendingToken token = ((ManagedUser) Objects.requireNonNull(userRegistry.get("bob"))).getPendingToken();
+        assertEquals(scope, Objects.requireNonNull(token).getScope());
     }
 
     @Test
