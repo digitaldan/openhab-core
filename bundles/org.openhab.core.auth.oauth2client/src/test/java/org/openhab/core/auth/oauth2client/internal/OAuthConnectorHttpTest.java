@@ -169,6 +169,19 @@ class OAuthConnectorHttpTest {
     }
 
     @Test
+    void leavesTheAnswerOutOfTheErrorForUnreadableTokens() {
+        body = "{\"access_token\":\"secret-access\",\"refresh_token\":\"secret-refresh\"";
+
+        OAuthHttpException exception = assertThrows(OAuthHttpException.class,
+                () -> connector.grantTypeRefreshToken(tokenUrl, "refresh", "client", null, null, false));
+
+        assertEquals(200, exception.getStatusCode());
+        for (Throwable t = exception; t != null; t = t.getCause()) {
+            assertFalse(String.valueOf(t.getMessage()).contains("secret"), t.getClass().getName());
+        }
+    }
+
+    @Test
     void readsTheTokens() throws Exception {
         body = "{\"access_token\":\"token\",\"token_type\":\"Bearer\",\"expires_in\":60,\"refresh_token\":\"refresh\"}";
 

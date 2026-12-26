@@ -37,6 +37,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.regex.Pattern;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -82,6 +83,8 @@ public class OAuthConnector {
     private static final String HTTP_CLIENT_CONSUMER_NAME = "OAuthConnector";
     private static final int TIMEOUT_SECONDS = 10;
     private static final String FORM_CONTENT_TYPE = "application/x-www-form-urlencoded";
+    private static final Pattern LINE_BREAK_OR_CONTROL = Pattern.compile("\\R|\\p{Cntrl}");
+    private static final int MAX_LOGGED_LENGTH = 200;
 
     protected final HttpClientFactory httpClientFactory;
 
@@ -328,7 +331,7 @@ public class OAuthConnector {
             Request request = getMethod(httpClient, tokenUrl);
             Fields fields = initFields(GRANT_TYPE, AUTHORIZATION_CODE, CODE, authorizationCode, REDIRECT_URI,
                     redirectUrl);
-            // Added here rather than in initFields, which logs the values.
+            // Put after the extra fields, so that none of them replaces it.
             if (codeVerifier != null) {
                 fields.put(CODE_VERIFIER, codeVerifier);
             }
@@ -406,7 +409,7 @@ public class OAuthConnector {
 
         for (int i = 0; i < parameters.length; i += 2) {
             if (i + 1 < parameters.length && parameters[i] != null && parameters[i + 1] != null) {
-                logger.debug("Oauth request parameter {}, value {}", parameters[i], parameters[i + 1]);
+                logger.debug("Oauth request parameter {}", parameters[i]);
                 fields.add(parameters[i], parameters[i + 1]);
             }
         }
@@ -414,12 +417,24 @@ public class OAuthConnector {
         Fields tmpExtraFields = extraFields;
         if (tmpExtraFields != null) {
             for (Fields.Field extra : tmpExtraFields) {
-                logger.debug("Oauth request (extra) parameter {}, value {}", extra.getName(), extra.getValue());
+                logger.debug("Oauth request (extra) parameter {}", extra.getName());
                 fields.put(extra);
             }
         }
 
         return fields;
+    }
+
+    /**
+     * Makes a text of the server fit for the log: one line of limited length.
+     */
+    static String forLog(@Nullable String text) {
+        // Gson sets a field to null if the answer says so.
+        if (text == null) {
+            return "";
+        }
+        String line = LINE_BREAK_OR_CONTROL.matcher(text).replaceAll(" ");
+        return line.length() <= MAX_LOGGED_LENGTH ? line : line.substring(0, MAX_LOGGED_LENGTH) + "...";
     }
 
     private AccessTokenResponse doRequest(final String grantType, HttpClient httpClient, final Request request,
@@ -456,7 +471,8 @@ public class OAuthConnector {
                                 statusCode);
                     }
                     logger.error("grant type {} to URL {} failed with error code {}, description {}", grantType,
-                            request.getURI(), errorResponse.getError(), errorResponse.getErrorDescription());
+                            request.getURI(), forLog(errorResponse.getError()),
+                            forLog(errorResponse.getErrorDescription()));
 
                     throw errorResponse;
                 }
@@ -479,7 +495,8 @@ public class OAuthConnector {
                         errorResponse.setError("invalid_client");
                     }
                     logger.debug("grant type {} to URL {} failed with HTTP 401, error: {}, description: {}", grantType,
-                            request.getURI(), errorResponse.getError(), errorResponse.getErrorDescription());
+                            request.getURI(), forLog(errorResponse.getError()),
+                            forLog(errorResponse.getErrorDescription()));
                     throw errorResponse;
                 }
                 default -> {
@@ -491,9 +508,10 @@ public class OAuthConnector {
         } catch (InterruptedException | TimeoutException | ExecutionException e) {
             throw new IOException("Exception in oauth communication, grant type " + grantType, e);
         } catch (JsonSyntaxException e) {
+            // The content is left out, because it may hold tokens.
             throw new OAuthHttpException(String.format(
-                    "Unable to deserialize json into AccessTokenResponse/OAuthResponseException. httpCode: %d json: %s: %s",
-                    statusCode, content, e.getMessage()), statusCode, e);
+                    "Unable to deserialize json into AccessTokenResponse/OAuthResponseException. httpCode: %d: %s",
+                    statusCode, e.getMessage()), statusCode, e);
         }
     }
 

@@ -18,6 +18,7 @@ import static org.mockito.Mockito.*;
 import java.io.IOException;
 import java.security.GeneralSecurityException;
 import java.time.Instant;
+import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeoutException;
 
@@ -377,5 +378,36 @@ class OAuthRFC8628ClientTest {
         } catch (OAuthException e) {
             fail(e);
         }
+    }
+
+    @Test
+    void testDescriptionsForTheLogHaveNoCodesOrTokens() {
+        AccessTokenResponse atr = new AccessTokenResponse();
+        atr.setAccessToken("secret-access");
+        atr.setRefreshToken("secret-refresh");
+        atr.setExtraFields(Map.of("id_token", "secret-id"));
+        atr.setTokenType("Bearer");
+        atr.setExpiresIn(123);
+
+        String atrText = OAuthConnectorRFC8628.describe(atr);
+        assertFalse(atrText.contains("secret"), atrText);
+        assertTrue(atrText.contains("tokenType=Bearer"), atrText);
+        assertTrue(atrText.contains("expiresIn=123"), atrText);
+
+        DeviceCodeResponseDTO dcr = new DeviceCodeResponseDTO();
+        dcr.setDeviceCode("secret-device");
+        dcr.setUserCode("secret-user");
+        dcr.setVerificationUri("https://example.com/device");
+        dcr.setVerificationUriComplete("https://example.com/device?user_code=secret-user");
+        dcr.setExpiresIn(123);
+        dcr.setInterval(4L);
+
+        String dcrText = OAuthConnectorRFC8628.describe(dcr);
+        assertFalse(dcrText.contains("secret"), dcrText);
+        assertTrue(dcrText.contains("verificationUri=https://example.com/device,"), dcrText);
+        assertTrue(dcrText.contains("interval=4"), dcrText);
+
+        assertEquals("AccessTokenResponse [null]", OAuthConnectorRFC8628.describe((AccessTokenResponse) null));
+        assertEquals("DeviceCodeResponseDTO [null]", OAuthConnectorRFC8628.describe((DeviceCodeResponseDTO) null));
     }
 }

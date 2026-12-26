@@ -71,6 +71,7 @@ public class OAuthConnectorRFC8628 extends OAuthConnector implements AutoCloseab
 
     // logger string
     private static final String LOG_NULL_ATR = "AccessTokenResponse [null]";
+    private static final String LOG_NULL_DCR = "DeviceCodeResponseDTO [null]";
 
     private static final int HTTP_TIMEOUT_MILLISECONDS = 5000;
     private static final long DEFAULT_POLL_INTERVAL = 5;
@@ -165,7 +166,7 @@ public class OAuthConnectorRFC8628 extends OAuthConnector implements AutoCloseab
             } catch (IOException | OAuthResponseException e) {
                 atr = null;
             }
-            logger.trace("getDeviceCodeResponse() loaded from service: {}", atr != null ? atr : LOG_NULL_ATR);
+            logger.trace("getDeviceCodeResponse() loaded from service: {}", describe(atr));
 
             if (atr != null) {
                 /*
@@ -182,7 +183,7 @@ public class OAuthConnectorRFC8628 extends OAuthConnector implements AutoCloseab
                  * Load local DeviceCodeResponse from service storage (if any) and check it is valid
                  */
                 dcr = checkDeviceCodeResponse(oAuthStoreHandler.loadDeviceCodeResponse(handle));
-                logger.trace("getDeviceCodeResponse() loaded from storage: {}", dcr);
+                logger.trace("getDeviceCodeResponse() loaded from storage: {}", describe(dcr));
             } catch (GeneralSecurityException e) {
                 throw new OAuthException(e);
             } catch (OAuthException e) {
@@ -192,7 +193,7 @@ public class OAuthConnectorRFC8628 extends OAuthConnector implements AutoCloseab
                  * => note: a second OAuthException exits from this method with that exception
                  */
                 dcr = checkDeviceCodeResponse(fetchDeviceCodeResponse());
-                logger.trace("getDeviceCodeResponse() fetched from remote: {}", dcr);
+                logger.trace("getDeviceCodeResponse() fetched from remote: {}", describe(dcr));
             }
 
             /*
@@ -209,7 +210,7 @@ public class OAuthConnectorRFC8628 extends OAuthConnector implements AutoCloseab
                  * => so atr remains null; as it was prior to calling fetchAccessTokenResponse()
                  */
             }
-            logger.trace("getDeviceCodeResponse() fetched from remote: {}", atr != null ? atr : LOG_NULL_ATR);
+            logger.trace("getDeviceCodeResponse() fetched from remote: {}", describe(atr));
 
             if (atr != null) {
                 /*
@@ -221,7 +222,7 @@ public class OAuthConnectorRFC8628 extends OAuthConnector implements AutoCloseab
                  */
                 oAuthClientService.importAccessTokenResponse(atr);
                 oAuthClientService.notifyAccessTokenResponse(atr);
-                logger.trace("getDeviceCodeResponse() imported into service: {}", atr);
+                logger.trace("getDeviceCodeResponse() imported into service: {}", describe(atr));
                 return null;
             }
 
@@ -232,7 +233,7 @@ public class OAuthConnectorRFC8628 extends OAuthConnector implements AutoCloseab
              * => schedule a new AccessTokenResponse poll task
              * => return the DeviceCodeResponse
              */
-            logger.trace("getDeviceCodeResponse() service save, cache, schedule poll, return: {}", dcr);
+            logger.trace("getDeviceCodeResponse() service save, cache, schedule poll, return: {}", describe(dcr));
             createNewAtrPollTaskScheduleSeconds = Objects.requireNonNull(dcr.getInterval());
             oAuthStoreHandler.saveDeviceCodeResponse(handle, dcr);
             dcrCached = dcr;
@@ -297,7 +298,7 @@ public class OAuthConnectorRFC8628 extends OAuthConnector implements AutoCloseab
         try {
             ContentResponse response = request.send();
             content = response.getContentAsString();
-            logger.trace("fetchDeviceCodeResponse() response: {}", content);
+            logger.trace("fetchDeviceCodeResponse() response status: {}", response.getStatus());
 
             if (response.getStatus() == HttpStatus.OK_200) {
                 DeviceCodeResponseDTO dcr = gson.fromJson(content, DeviceCodeResponseDTO.class);
@@ -307,13 +308,13 @@ public class OAuthConnectorRFC8628 extends OAuthConnector implements AutoCloseab
                     if (dcr.getInterval() == null) {
                         dcr.setInterval(DEFAULT_POLL_INTERVAL);
                     }
-                    logger.trace("fetchDeviceCodeResponse() return: {}", dcr);
+                    logger.trace("fetchDeviceCodeResponse() return: {}", describe(dcr));
                     return dcr;
                 }
             }
             throw new OAuthException("fetchDeviceCodeResponse() error: " + response);
         } catch (JsonSyntaxException e) {
-            logger.warn("fetchDeviceCodeResponse() error parsing content:{}", content);
+            logger.warn("fetchDeviceCodeResponse() error parsing content: {}", e.getMessage());
             throw new OAuthException("fetchDeviceCodeResponse() error", e);
         } catch (InterruptedException | TimeoutException | ExecutionException e) {
             throw new OAuthException("fetchDeviceCodeResponse() error", e);
@@ -344,20 +345,21 @@ public class OAuthConnectorRFC8628 extends OAuthConnector implements AutoCloseab
         request.param(PARAM_CLIENT_ID, clientIdParameter);
         request.param(PARAM_GRANT_TYPE, PARAM_GRANT_TYPE_VALUE);
         request.param(PARAM_DEVICE_CODE, dcr.getDeviceCode());
-        logger.trace("fetchAccessTokenResponse() request: {}", request.getURI());
+        // The URI of the request holds the device code, so only the URL is logged.
+        logger.trace("fetchAccessTokenResponse() request: {}", accessTokenRequestUrl);
 
         String content = null;
         try {
             ContentResponse response = request.send();
             content = response.getContentAsString();
-            logger.trace("fetchAccessTokenResponse() response: {}", content);
+            logger.trace("fetchAccessTokenResponse() response status: {}", response.getStatus());
 
             switch (response.getStatus()) {
                 case HttpStatus.OK_200:
                     AccessTokenResponse atr = gson.fromJson(content, AccessTokenResponse.class);
                     if (atr != null) {
                         atr.setCreatedOn(Instant.now());
-                        logger.trace("fetchAccessTokenResponse() return: {}", atr);
+                        logger.trace("fetchAccessTokenResponse() return: {}", describe(atr));
                         return atr;
                     }
                 case HttpStatus.BAD_REQUEST_400:
@@ -374,11 +376,29 @@ public class OAuthConnectorRFC8628 extends OAuthConnector implements AutoCloseab
              */
             return null;
         } catch (JsonSyntaxException e) {
-            logger.warn("fetchAccessTokenResponse() error parsing content:{}", content);
+            logger.warn("fetchAccessTokenResponse() error parsing content: {}", e.getMessage());
             throw new OAuthException("fetchAccessTokenResponse() error", e);
         } catch (InterruptedException | TimeoutException | ExecutionException e) {
             throw new OAuthException("fetchAccessTokenResponse() error", e);
         }
+    }
+
+    /**
+     * Describes the response for the log, without its tokens.
+     */
+    static String describe(@Nullable AccessTokenResponse atr) {
+        return atr == null ? LOG_NULL_ATR
+                : "AccessTokenResponse [tokenType=" + atr.getTokenType() + ", expiresIn=" + atr.getExpiresIn()
+                        + ", scope=" + atr.getScope() + ", createdOn=" + atr.getCreatedOn() + "]";
+    }
+
+    /**
+     * Describes the response for the log, without its codes.
+     */
+    static String describe(@Nullable DeviceCodeResponseDTO dcr) {
+        return dcr == null ? LOG_NULL_DCR
+                : "DeviceCodeResponseDTO [expiresIn=" + dcr.getExpiresIn() + ", interval=" + dcr.getInterval()
+                        + ", verificationUri=" + dcr.getVerificationUri() + ", createdOn=" + dcr.getCreatedOn() + "]";
     }
 
     @Override
@@ -428,7 +448,7 @@ public class OAuthConnectorRFC8628 extends OAuthConnector implements AutoCloseab
         boolean close = false;
         try {
             DeviceCodeResponseDTO dcr = dcrCached;
-            logger.trace("atrPollTask() started with cached: {}", dcr);
+            logger.trace("atrPollTask() started with cached: {}", describe(dcr));
             try {
                 dcr = checkDeviceCodeResponse(dcr);
 
@@ -438,7 +458,7 @@ public class OAuthConnectorRFC8628 extends OAuthConnector implements AutoCloseab
                  * => in case of error, cancel the polling schedule
                  */
                 AccessTokenResponse atr = fetchAccessTokenResponse(dcr);
-                logger.trace("atrPollTask() fetched from remote: {}", atr);
+                logger.trace("atrPollTask() fetched from remote: {}", describe(atr));
 
                 if (atr != null) {
                     /*
@@ -449,7 +469,7 @@ public class OAuthConnectorRFC8628 extends OAuthConnector implements AutoCloseab
                      */
                     oAuthClientService.importAccessTokenResponse(atr);
                     oAuthClientService.notifyAccessTokenResponse(atr);
-                    logger.trace("atrPollTask() imported into service: {}", atr);
+                    logger.trace("atrPollTask() imported into service: {}", describe(atr));
                     close = true;
                 }
             } catch (OAuthResponseException e) {
