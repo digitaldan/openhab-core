@@ -40,6 +40,7 @@ import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolRegistry;
 import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.VoiceManager;
+import org.openhab.core.voice.dialog.DialogContext;
 import org.openhab.core.voice.dialog.trigger.ks.KSService;
 import org.openhab.core.voice.security.AudioSourceUsers;
 import org.openhab.core.voice.stt.STTService;
@@ -459,6 +460,7 @@ public class VoiceResource implements RESTResource {
     @Operation(operationId = "startDialog", summary = "Start dialog processing for a given audio source.", responses = {
             @ApiResponse(responseCode = "200", description = "OK"),
             @ApiResponse(responseCode = "404", description = "One of the given ids is wrong."),
+            @ApiResponse(responseCode = "403", description = "What is said to the audio source is done as another user."),
             @ApiResponse(responseCode = "400", description = "Services are missing or language is not supported by services or dialog processing is already started for the audio source.") })
     public Response startDialog(
             @HeaderParam(HttpHeaders.ACCEPT_LANGUAGE) @Parameter(description = "language") @Nullable String language,
@@ -470,7 +472,8 @@ public class VoiceResource implements RESTResource {
             @QueryParam("hliIds") @Parameter(description = "comma separated list of interpreter IDs") @Nullable String hliIds,
             @QueryParam("sinkId") @Parameter(description = "audio sink ID") @Nullable String sinkId,
             @QueryParam("keyword") @Parameter(description = "keyword") @Nullable String keyword,
-            @QueryParam("listeningItem") @Parameter(description = "listening item") @Nullable String listeningItem) {
+            @QueryParam("listeningItem") @Parameter(description = "listening item") @Nullable String listeningItem,
+            @Context SecurityContext securityContext) {
         var dialogContextBuilder = voiceManager.getDialogContextBuilder();
         if (sourceId != null) {
             AudioSource source = audioManager.getSource(sourceId);
@@ -528,7 +531,11 @@ public class VoiceResource implements RESTResource {
             dialogContextBuilder.withKeyword(keyword);
         }
         try {
-            voiceManager.startDialog(dialogContextBuilder.withLocale(localeService.getLocale(language)).build());
+            DialogContext dialogContext = dialogContextBuilder.withLocale(localeService.getLocale(language)).build();
+            if (!mayListen(securityContext, dialogContext.source())) {
+                return JSONResponse.createErrorResponse(Status.FORBIDDEN, "Access denied");
+            }
+            voiceManager.startDialog(dialogContext);
             return Response.ok(null, MediaType.TEXT_PLAIN).build();
         } catch (IllegalStateException e) {
             return JSONResponse.createErrorResponse(Status.BAD_REQUEST, e.getMessage());
@@ -565,6 +572,7 @@ public class VoiceResource implements RESTResource {
     @Operation(operationId = "listenAndAnswer", summary = "Executes a simple dialog sequence without keyword spotting for a given audio source.", responses = {
             @ApiResponse(responseCode = "200", description = "OK"),
             @ApiResponse(responseCode = "404", description = "One of the given ids is wrong."),
+            @ApiResponse(responseCode = "403", description = "What is said to the audio source is done as another user."),
             @ApiResponse(responseCode = "400", description = "Services are missing or language is not supported by services or dialog processing is already started for the audio source.") })
     public Response listenAndAnswer(
             @HeaderParam(HttpHeaders.ACCEPT_LANGUAGE) @Parameter(description = "language") @Nullable String language,
@@ -574,7 +582,8 @@ public class VoiceResource implements RESTResource {
             @QueryParam("voiceId") @Parameter(description = "voice ID") @Nullable String voiceId,
             @QueryParam("hliIds") @Parameter(description = "interpreter IDs") @Nullable List<String> hliIds,
             @QueryParam("sinkId") @Parameter(description = "audio sink ID") @Nullable String sinkId,
-            @QueryParam("listeningItem") @Parameter(description = "listening item") @Nullable String listeningItem) {
+            @QueryParam("listeningItem") @Parameter(description = "listening item") @Nullable String listeningItem,
+            @Context SecurityContext securityContext) {
         var dialogContextBuilder = voiceManager.getDialogContextBuilder();
         if (sourceId != null) {
             AudioSource source = audioManager.getSource(sourceId);
@@ -619,11 +628,25 @@ public class VoiceResource implements RESTResource {
             dialogContextBuilder.withSink(sink);
         }
         try {
-            voiceManager.listenAndAnswer(dialogContextBuilder.withLocale(localeService.getLocale(language)).build());
+            DialogContext dialogContext = dialogContextBuilder.withLocale(localeService.getLocale(language)).build();
+            if (!mayListen(securityContext, dialogContext.source())) {
+                return JSONResponse.createErrorResponse(Status.FORBIDDEN, "Access denied");
+            }
+            voiceManager.listenAndAnswer(dialogContext);
             return Response.ok(null, MediaType.TEXT_PLAIN).build();
         } catch (IllegalStateException e) {
             return JSONResponse.createErrorResponse(Status.BAD_REQUEST, e.getMessage());
         }
+    }
+
+    /**
+     * What is said to an audio source is done as the user of the source, so only that user and administrators may make
+     * it listen. Anyone may if it has no user.
+     */
+    private boolean mayListen(SecurityContext securityContext, AudioSource source) {
+        ToolCaller caller = caller(securityContext);
+        String sourceUser = audioSourceUsers.getCaller(source).user();
+        return caller.isAdmin() || sourceUser == null || sourceUser.equals(caller.user());
     }
 
     private static ToolCaller caller(SecurityContext securityContext) {

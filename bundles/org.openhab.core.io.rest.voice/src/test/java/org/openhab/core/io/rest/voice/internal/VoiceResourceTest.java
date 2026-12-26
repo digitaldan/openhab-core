@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openhab.core.audio.AudioManager;
+import org.openhab.core.audio.AudioSink;
 import org.openhab.core.audio.AudioSource;
 import org.openhab.core.auth.Authentication;
 import org.openhab.core.auth.GenericUser;
@@ -42,12 +43,15 @@ import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolRegistry;
 import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.VoiceManager;
+import org.openhab.core.voice.dialog.DialogContext;
 import org.openhab.core.voice.security.AudioSourceUsers;
+import org.openhab.core.voice.stt.STTService;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationArguments;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationManager;
+import org.openhab.core.voice.tts.TTSService;
 
 import jakarta.annotation.security.RolesAllowed;
 import jakarta.ws.rs.Path;
@@ -401,6 +405,53 @@ public class VoiceResourceTest {
 
         verify(voiceManager).interpret("hello", new InterpretationArguments("system", "", "*", null, null, caller));
         verify(voiceManager, times(2)).interpret("hello", new InterpretationArguments("", "", "*", null, null, caller));
+    }
+
+    @Test
+    public void onlyItsUserAndAdministratorsMakeAnAudioSourceListen() {
+        AudioSource mic = mock(AudioSource.class);
+        AudioSource shared = mock(AudioSource.class);
+        when(audioManager.getSource("mic")).thenReturn(mic);
+        when(audioManager.getSource("shared")).thenReturn(shared);
+        when(audioSourceUsers.getCaller(mic))
+                .thenReturn(new ToolCaller(ToolSource.MODEL, "alice", Set.of(Role.ADMIN), "mic"));
+        when(audioSourceUsers.getCaller(shared)).thenReturn(ToolCaller.anonymous(ToolSource.MODEL, "shared"));
+        // the microphone is the default audio source
+        when(voiceManager.getDialogContextBuilder())
+                .thenAnswer(invocation -> new DialogContext.Builder("openHAB", Locale.ENGLISH).withSource(mic)
+                        .withSink(mock(AudioSink.class)).withSTT(mock(STTService.class)).withTTS(mock(TTSService.class))
+                        .withHLIs(List.of(mock(HumanLanguageInterpreter.class))));
+
+        for (SecurityContext other : List.of(securityContext("bob", Role.USER), anonymous)) {
+            for (String sourceId : new String[] { "mic", null }) {
+                assertEquals(403, startDialog(sourceId, other).getStatus());
+                assertEquals(403, listenAndAnswer(sourceId, other).getStatus());
+            }
+        }
+        verify(voiceManager, never()).startDialog(any());
+        verify(voiceManager, never()).listenAndAnswer(any());
+
+        SecurityContext[] allowed = { securityContext("alice", Role.USER), securityContext("admin", Role.ADMIN) };
+        for (SecurityContext caller : allowed) {
+            assertEquals(200, startDialog(null, caller).getStatus());
+            assertEquals(200, listenAndAnswer("mic", caller).getStatus());
+        }
+        verify(voiceManager, times(allowed.length)).startDialog(argThat(context -> context.source() == mic));
+        verify(voiceManager, times(allowed.length)).listenAndAnswer(argThat(context -> context.source() == mic));
+
+        assertEquals(200, startDialog("shared", anonymous).getStatus());
+        assertEquals(200, listenAndAnswer("shared", securityContext("bob", Role.USER)).getStatus());
+        verify(voiceManager).startDialog(argThat(context -> context.source() == shared));
+        verify(voiceManager).listenAndAnswer(argThat(context -> context.source() == shared));
+    }
+
+    private Response startDialog(@Nullable String sourceId, SecurityContext securityContext) {
+        return voiceResource.startDialog(null, sourceId, null, null, null, null, null, null, null, null,
+                securityContext);
+    }
+
+    private Response listenAndAnswer(@Nullable String sourceId, SecurityContext securityContext) {
+        return voiceResource.listenAndAnswer(null, sourceId, null, null, null, null, null, null, securityContext);
     }
 
     private static SecurityContext securityContext(@Nullable String user, String role) {
