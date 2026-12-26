@@ -104,7 +104,7 @@ public class ToolExecutorImpl implements ToolExecutor {
             return new Outcome(Outcome.Status.FAILED, "The tool '" + toolUid + "' failed.");
         }
 
-        logger.debug("Calling tool '{}' for {} with {}", toolUid, context.caller(), values);
+        logger.debug("Calling tool '{}' for {} with inputs {}", toolUid, context.caller(), values.keySet());
         CountDownLatch started = new CountDownLatch(1);
         Future<String> future = executor.submit(() -> {
             started.countDown();
