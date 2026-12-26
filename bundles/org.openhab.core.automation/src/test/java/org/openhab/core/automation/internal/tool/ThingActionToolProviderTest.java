@@ -178,7 +178,7 @@ public class ThingActionToolProviderTest {
 
         assertTrue(uid.startsWith("thing-action:binding:thing-type:thing1:test.reboot#"));
         assertEquals(Set.of("thing-action", "binding"), tool.getTags());
-        assertEquals(ToolEffect.CHANGE, tool.getEffect());
+        assertEquals(ToolEffect.RISKY, tool.getEffect());
         assertEquals("Reboot (Speaker)", tool.getLabel(null));
         assertEquals("Reboot\nThing: Speaker (" + THING1 + ")", tool.getDescription(null));
     }

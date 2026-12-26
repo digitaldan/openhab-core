@@ -64,8 +64,8 @@ class ThingActionTool implements Tool {
     private static final String UID_PREFIX = "thing-action:";
     private static final String TAG = "thing-action";
 
-    // An administrator has to turn Thing action tools on, so they are not risky.
-    private static final ToolEffect EFFECT = ToolEffect.CHANGE;
+    // It is not known what an action does, and it may unlock a door or send a message, so each call is confirmed.
+    private static final ToolEffect EFFECT = ToolEffect.RISKY;
 
     private final Logger logger = LoggerFactory.getLogger(ThingActionTool.class);
 
