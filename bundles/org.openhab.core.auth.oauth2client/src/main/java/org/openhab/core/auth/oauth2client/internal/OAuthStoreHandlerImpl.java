@@ -133,7 +133,7 @@ public class OAuthStoreHandlerImpl implements OAuthStoreHandler {
             // token does not exist
             return null;
         }
-        return decryptToken(accessTokenResponseFromStore);
+        return decryptToken(handle, accessTokenResponseFromStore);
     }
 
     @Override
@@ -160,7 +160,7 @@ public class OAuthStoreHandlerImpl implements OAuthStoreHandler {
             // device code response does not exist
             return null;
         }
-        return decryptDeviceCodeResponse(dcr);
+        return decryptDeviceCodeResponse(handle, dcr);
     }
 
     @Override
@@ -230,25 +230,27 @@ public class OAuthStoreHandlerImpl implements OAuthStoreHandler {
         return dcrEncrypted;
     }
 
-    private AccessTokenResponse decryptToken(AccessTokenResponse accessTokenResponse) throws GeneralSecurityException {
+    private AccessTokenResponse decryptToken(String handle, AccessTokenResponse accessTokenResponse)
+            throws GeneralSecurityException {
         AccessTokenResponse decryptedToken = (AccessTokenResponse) accessTokenResponse.clone();
         StorageCipher tmpStorageCipher = storageCipher; // avoid NPE when cipher is unset during decryption
         if (tmpStorageCipher == null) {
             return decryptedToken; // do nothing if no cipher
         }
-        logger.debug("Decrypting: {}", accessTokenResponse);
+        logger.debug("Decrypting the AccessTokenResponse of handle {}", handle);
         decryptedToken.setAccessToken(tmpStorageCipher.decrypt(accessTokenResponse.getAccessToken()));
         decryptedToken.setRefreshToken(tmpStorageCipher.decrypt(accessTokenResponse.getRefreshToken()));
         return decryptedToken;
     }
 
-    private DeviceCodeResponseDTO decryptDeviceCodeResponse(DeviceCodeResponseDTO dcr) throws GeneralSecurityException {
+    private DeviceCodeResponseDTO decryptDeviceCodeResponse(String handle, DeviceCodeResponseDTO dcr)
+            throws GeneralSecurityException {
         DeviceCodeResponseDTO dcrDecrypted = (DeviceCodeResponseDTO) dcr.clone();
         StorageCipher tmpStorageCipher = storageCipher; // avoid NPE when cipher is unset during decryption
         if (tmpStorageCipher == null) {
             return dcrDecrypted; // do nothing if no cipher
         }
-        logger.debug("Decrypting: {}", dcr);
+        logger.debug("Decrypting the DeviceCodeResponse of handle {}", handle);
         dcrDecrypted.setDeviceCode(tmpStorageCipher.decrypt(dcr.getDeviceCode()));
         dcrDecrypted.setUserCode(tmpStorageCipher.decrypt(dcr.getUserCode()));
         dcrDecrypted.setVerificationUri(tmpStorageCipher.decrypt(dcr.getVerificationUri()));
@@ -350,29 +352,33 @@ public class OAuthStoreHandlerImpl implements OAuthStoreHandler {
                     return null;
                 }
 
+                // A record that cannot be read is left out of the log, because it holds tokens, codes or the client
+                // secret.
                 // update last used when it is an access token
                 if (ACCESS_TOKEN_RESPONSE.equals(recordType)) {
                     try {
                         return gson.fromJson(value, AccessTokenResponse.class);
                     } catch (JsonSyntaxException e) {
                         logger.error(
-                                "Unable to deserialize json, discarding AccessTokenResponse.  "
-                                        + "Please check json against standard or with oauth provider. json:\n{}",
-                                value, e);
+                                "Unable to deserialize json, discarding AccessTokenResponse of handle {}. "
+                                        + "Please check json against standard or with oauth provider: {}",
+                                handle, e.getMessage());
                         return null;
                     }
                 } else if (SERVICE_CONFIGURATION.equals(recordType)) {
                     try {
                         return gson.fromJson(value, PersistedParams.class);
                     } catch (JsonSyntaxException e) {
-                        logger.error("Unable to deserialize json, discarding PersistedParams. json:\n{}", value, e);
+                        logger.error("Unable to deserialize json, discarding PersistedParams of handle {}: {}", handle,
+                                e.getMessage());
                         return null;
                     }
                 } else if (LAST_USED.equals(recordType)) {
                     try {
                         return gson.fromJson(value, Instant.class);
                     } catch (JsonSyntaxException e) {
-                        logger.info("Unable to deserialize json, reset LAST_USED to now. json:\n{}", value);
+                        logger.info("Unable to deserialize json, reset LAST_USED of handle {} to now: {}", handle,
+                                e.getMessage());
                         return Instant.now();
                     }
                 } else if (DEVICE_CODE_RESPONSE.equals(recordType)) {
@@ -380,9 +386,9 @@ public class OAuthStoreHandlerImpl implements OAuthStoreHandler {
                         return gson.fromJson(value, DeviceCodeResponseDTO.class);
                     } catch (JsonSyntaxException e) {
                         logger.error(
-                                "Unable to deserialize json, discarding DeviceCodeResponse. "
-                                        + "Please check json against standard or with oauth provider. json:\n{}",
-                                value, e);
+                                "Unable to deserialize json, discarding DeviceCodeResponse of handle {}. "
+                                        + "Please check json against standard or with oauth provider: {}",
+                                handle, e.getMessage());
                         return null;
                     }
                 }
