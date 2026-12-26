@@ -26,7 +26,8 @@ import org.openhab.core.voice.text.UnrecoverableInterpretationException;
  * <p>
  * In each round, the conversation and the tools are sent to the model. Tools are called through the
  * {@link org.openhab.core.tool.ToolExecutor}, and each call and its result are added to the conversation. The loop ends
- * when the model replies without tool calls.
+ * when the model replies without tool calls. The number of calls made for one reply is limited, and the model is told
+ * which calls were not made. Long results are cut.
  * <p>
  * If a call must be confirmed by the user, the loop asks the user and ends. If the next message of the same caller in
  * the conversation answers that question with a localized "yes", the loop makes the call and the model words the

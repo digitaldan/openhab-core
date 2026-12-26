@@ -453,6 +453,212 @@ public class ToolLoopImplTest {
     }
 
     @Test
+    public void uncheckedModelExceptionThrowsRecoverableExceptionWithoutItsText() {
+        NullPointerException failure = new NullPointerException("choices[0] is null");
+        model.fail(failure);
+
+        InterpretationException e = assertThrows(InterpretationException.class, () -> run("hi"));
+
+        assertThat(e, is(not(instanceOf(UnrecoverableInterpretationException.class))));
+        assertThat(e.getMessage(), is("The model failed."));
+        assertThat(e.getCause(), is(failure));
+        assertThat(roles(), is(List.of(ConversationRole.USER)));
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "CHANGE,true", "READ,false" })
+    public void uncheckedModelExceptionAfterAToolCallIsUnrecoverableIfTheToolMayHaveChangedSomething(ToolEffect effect,
+            boolean unrecoverable) {
+        when(light.getEffect()).thenReturn(effect);
+        model.reply(new ModelReply(null, List.of(new ModelToolCall("c1", "light", Map.of("level", 50), null)), null))
+                .fail(new IllegalStateException("unexpected reply"));
+
+        InterpretationException e = assertThrows(InterpretationException.class, () -> run("turn on the light"));
+
+        assertThat(e instanceof UnrecoverableInterpretationException, is(unrecoverable));
+        assertThat(e.getMessage(), is("The model failed."));
+        assertThat(roles(),
+                is(List.of(ConversationRole.USER, ConversationRole.TOOL_CALL, ConversationRole.TOOL_RETURN)));
+    }
+
+    @Test
+    public void uncheckedModelExceptionAfterAConfirmedCallIsUnrecoverable() throws Exception {
+        model.reply(unlock("c1", Map.of("door", "front")));
+        run("unlock the front door");
+
+        model.fail(new NullPointerException());
+        assertThrows(UnrecoverableInterpretationException.class, () -> run("yes"));
+
+        verify(executor).call(eq("unlock"), any(), any(), eq(true));
+    }
+
+    @Test
+    public void errorOfTheModelIsNotCaught() {
+        StackOverflowError failure = new StackOverflowError();
+        model.fail(failure);
+
+        assertThat(assertThrows(StackOverflowError.class, () -> run("hi")), is(failure));
+    }
+
+    @Test
+    public void onlyTheFirstCallsOfAReplyAreMade() throws Exception {
+        int max = ToolLoopImpl.MAX_CALLS_PER_REPLY;
+        List<ModelToolCall> calls = lightCalls(max + 2);
+        model.reply(new ModelReply(null, calls, null)).reply(new ModelReply("Done", List.of(), null));
+
+        assertThat(run("turn on all lights"), is("Done"));
+
+        verify(executor, times(max)).call(eq("light"), any(), any(), eq(false));
+        verify(executor, never()).call(eq("light"), eq(Map.of("level", max)), any(), anyBoolean());
+        assertThat(roles(), hasSize(1 + 2 * max + 1));
+        List<ModelMessage> sent = model.requests.get(1).messages();
+        assertThat(sent.get(1), is(new ModelMessage.ToolCalls(calls)));
+        List<ModelMessage> results = sent.subList(2, sent.size());
+        assertThat(results, hasSize(calls.size()));
+        assertThat(results.get(max - 1), is(new ModelMessage.ToolResult("c" + (max - 1), "light", "ok")));
+        String notMade = "The call was not made, as more than 20 calls were requested at once.";
+        assertThat(results.subList(max, results.size()),
+                is(List.of(new ModelMessage.ToolResult("c" + max, "light", notMade),
+                        new ModelMessage.ToolResult("c" + (max + 1), "light", notMade))));
+    }
+
+    @Test
+    public void allCallsOfAReplyWithTheMostCallsAreMade() throws Exception {
+        int max = ToolLoopImpl.MAX_CALLS_PER_REPLY;
+        model.reply(new ModelReply(null, lightCalls(max), null)).reply(new ModelReply("Done", List.of(), null));
+
+        run("turn on all lights");
+
+        verify(executor, times(max)).call(eq("light"), any(), any(), eq(false));
+        assertThat(model.requests.get(1).messages().getLast(),
+                is(new ModelMessage.ToolResult("c" + (max - 1), "light", "ok")));
+    }
+
+    @Test
+    public void everyRoundCanMakeTheMostCalls() throws Exception {
+        int max = ToolLoopImpl.MAX_CALLS_PER_REPLY;
+        model.reply(new ModelReply(null, lightCalls(max + 1), null)).reply(new ModelReply(null, lightCalls(1), null))
+                .reply(new ModelReply("Done", List.of(), null));
+
+        run("turn on all lights");
+
+        verify(executor, times(max + 1)).call(eq("light"), any(), any(), eq(false));
+    }
+
+    @Test
+    public void callsThatAreNotMadeAreNotLookedUp() throws Exception {
+        int max = ToolLoopImpl.MAX_CALLS_PER_REPLY;
+        List<ModelToolCall> calls = new ArrayList<>(lightCalls(max));
+        calls.add(new ModelToolCall("c" + max, "missing", Map.of(), null));
+        calls.add(new ModelToolCall("c" + (max + 1), "unlock", Map.of(), null));
+        model.reply(new ModelReply(null, calls, null)).reply(new ModelReply("Done", List.of(), null));
+
+        assertThat(reply("turn on all lights"), is(InterpreterReply.answer("Done")));
+
+        verify(executor, never()).call(eq("unlock"), any(), any(), anyBoolean());
+        String notMade = "The call was not made, as more than 20 calls were requested at once.";
+        List<ModelMessage> sent = model.requests.get(1).messages();
+        assertThat(sent.subList(sent.size() - 2, sent.size()),
+                is(List.of(new ModelMessage.ToolResult("c" + max, "missing", notMade),
+                        new ModelMessage.ToolResult("c" + (max + 1), "unlock", notMade))));
+    }
+
+    @Test
+    public void questionIsNotAskedWhenACallWasNotMade() throws Exception {
+        List<ModelToolCall> calls = new ArrayList<>();
+        calls.add(new ModelToolCall("q", "ask_user", Map.of("question", "The hallway too?"), null));
+        calls.addAll(lightCalls(ToolLoopImpl.MAX_CALLS_PER_REPLY));
+        model.reply(new ModelReply(null, calls, null)).reply(new ModelReply("Done", List.of(), null));
+
+        assertThat(reply("turn on all lights"), is(InterpreterReply.answer("Done")));
+
+        verify(executor, times(ToolLoopImpl.MAX_CALLS_PER_REPLY - 1)).call(eq("light"), any(), any(), eq(false));
+        assertThat(contents(), not(hasItem("The hallway too?")));
+    }
+
+    @Test
+    public void longToolResultIsCutBeforeItIsStoredAndSentBack() throws Exception {
+        String cut = "x".repeat(ToolLoopImpl.MAX_RESULT_LENGTH) + "\n[truncated]";
+        when(executor.call(eq("light"), any(), any(), anyBoolean()))
+                .thenReturn(new Outcome(Status.DONE, "x".repeat(ToolLoopImpl.MAX_RESULT_LENGTH + 1)));
+        model.reply(new ModelReply(null, lightCalls(1), null)).reply(new ModelReply("Done", List.of(), null))
+                .reply(new ModelReply("Yes.", List.of(), null));
+
+        run("turn on the light");
+        run("is it on?");
+
+        assertThat(contents().get(2), is(cut));
+        assertThat(model.requests.get(1).messages().getLast(), is(new ModelMessage.ToolResult("c0", "light", cut)));
+        assertThat(model.requests.get(2).messages().get(2), is(new ModelMessage.ToolResult("c0", "light", cut)));
+    }
+
+    @Test
+    public void toolResultOfTheMaximumLengthIsKept() throws Exception {
+        String result = "x".repeat(ToolLoopImpl.MAX_RESULT_LENGTH);
+        when(executor.call(eq("light"), any(), any(), anyBoolean())).thenReturn(new Outcome(Status.DONE, result));
+        model.reply(new ModelReply(null, lightCalls(1), null)).reply(new ModelReply("Done", List.of(), null));
+
+        run("turn on the light");
+
+        assertThat(contents().get(2), is(result));
+        assertThat(model.requests.get(1).messages().getLast(), is(new ModelMessage.ToolResult("c0", "light", result)));
+    }
+
+    @Test
+    public void longToolResultIsNotCutInsideACharacter() throws Exception {
+        String start = "x".repeat(ToolLoopImpl.MAX_RESULT_LENGTH - 1);
+        when(executor.call(eq("light"), any(), any(), anyBoolean()))
+                .thenReturn(new Outcome(Status.DONE, start + "\uD83D\uDCA1 and more"));
+        model.reply(new ModelReply(null, lightCalls(1), null)).reply(new ModelReply("Done", List.of(), null));
+
+        run("turn on the light");
+
+        assertThat(contents().get(2), is(start + "\n[truncated]"));
+    }
+
+    @Test
+    public void longResultOfAConfirmedCallIsCut() throws Exception {
+        String cut = "x".repeat(ToolLoopImpl.MAX_RESULT_LENGTH) + "\n[truncated]";
+        when(executor.call(eq("unlock"), any(), any(), eq(true)))
+                .thenReturn(new Outcome(Status.DONE, "x".repeat(ToolLoopImpl.MAX_RESULT_LENGTH + 500)));
+        model.reply(unlock("c1", Map.of("door", "front")));
+        run("unlock the front door");
+
+        model.reply(new ModelReply("The door is unlocked.", List.of(), null));
+        run("yes");
+
+        assertThat(contents().get(6), is(cut));
+        assertThat(model.requests.get(1).messages().getLast(),
+                is(new ModelMessage.ToolResult("h00000005", "unlock", cut)));
+    }
+
+    @Test
+    public void longStoredToolResultIsCutWhenItIsReplayed() throws Exception {
+        conversation.addMessage(ConversationRole.USER, "turn on the light");
+        conversation.addMessage(ConversationRole.TOOL_CALL, new ToolCall("light", Map.of("level", "50")).toJson());
+        conversation.addMessage(ConversationRole.TOOL_RETURN, "x".repeat(ToolLoopImpl.MAX_RESULT_LENGTH + 1));
+        conversation.addMessage(ConversationRole.OPENHAB, "Done");
+        model.reply(new ModelReply("It is on.", List.of(), null));
+
+        run("is it on?");
+
+        assertThat(model.requests.getFirst().messages().get(2), is(new ModelMessage.ToolResult("h00000001", "light",
+                "x".repeat(ToolLoopImpl.MAX_RESULT_LENGTH) + "\n[truncated]")));
+    }
+
+    @Test
+    public void longStoppedResultIsCut() {
+        when(executor.call(eq("light"), any(), any(), anyBoolean()))
+                .thenReturn(new Outcome(Status.STOPPED, "x".repeat(ToolLoopImpl.MAX_RESULT_LENGTH + 1)));
+        model.reply(new ModelReply(null, lightCalls(1), null));
+
+        UnrecoverableInterpretationException e = assertThrows(UnrecoverableInterpretationException.class,
+                () -> run("turn on the light"));
+
+        assertThat(e.getMessage(), is("x".repeat(ToolLoopImpl.MAX_RESULT_LENGTH) + "\n[truncated]"));
+    }
+
+    @Test
     public void historyIsReplayedWithPairedStableIds() throws Exception {
         conversation.addMessage(ConversationRole.USER, "turn on the light");
         conversation.addMessage(ConversationRole.THINKING, "I should use the light tool.");
@@ -755,6 +961,14 @@ public class ToolLoopImplTest {
         assertThat(model.requests.getFirst().tools(), is(List.of()));
     }
 
+    private static List<ModelToolCall> lightCalls(int count) {
+        List<ModelToolCall> calls = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            calls.add(new ModelToolCall("c" + i, "light", Map.of("level", i), null));
+        }
+        return calls;
+    }
+
     private static ModelReply ask(String question) {
         return new ModelReply(null, List.of(new ModelToolCall("c1", "ask_user", Map.of("question", question), null)),
                 null);
@@ -826,8 +1040,8 @@ public class ToolLoopImplTest {
             return this;
         }
 
-        ScriptedModel fail(ChatModelException exception) {
-            script.add(exception);
+        ScriptedModel fail(Throwable failure) {
+            script.add(failure);
             return this;
         }
 
@@ -838,10 +1052,16 @@ public class ToolLoopImplTest {
             if (next instanceof ChatModelException exception) {
                 throw exception;
             }
+            if (next instanceof RuntimeException exception) {
+                throw exception;
+            }
+            if (next instanceof Error error) {
+                throw error;
+            }
             if (next instanceof ModelReply reply) {
                 return reply;
             }
-            throw new IllegalStateException("No reply scripted for request " + requests.size());
+            throw new AssertionError("No reply scripted for request " + requests.size());
         }
     }
 

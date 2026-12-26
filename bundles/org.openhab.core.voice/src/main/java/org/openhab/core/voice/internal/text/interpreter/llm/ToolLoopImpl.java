@@ -67,6 +67,9 @@ import com.google.gson.JsonParseException;
  * Tools are called for a {@link ToolSource#MODEL} caller, and tools denied by {@link ToolPermissions} are not offered
  * to the model. When a call must be confirmed, the user is asked, see {@link ToolConfirmations}. If the user cannot
  * reply, see {@link InterpreterContext#canReply()}, the answer says that the call must be confirmed.
+ * <p>
+ * Only the first {@value #MAX_CALLS_PER_REPLY} calls of a reply are made, and the model is told that the others were
+ * not. A tool result of more than {@value #MAX_RESULT_LENGTH} characters is cut.
  *
  * @author Dan Cunningham - Initial contribution
  */
@@ -78,6 +81,17 @@ public class ToolLoopImpl implements ToolLoop {
     private static final String QUESTION = "question";
     private static final String NO_QUESTION_RESULT = "Missing required input '" + QUESTION + "'.";
     private static final String NOT_ASKED_RESULT = "The question was not asked, as another call failed.";
+
+    /** The most tool calls of one model reply that are made. */
+    static final int MAX_CALLS_PER_REPLY = 20;
+
+    private static final String TOO_MANY_CALLS_RESULT = "The call was not made, as more than " + MAX_CALLS_PER_REPLY
+            + " calls were requested at once.";
+
+    /** The maximum length of a tool result that is stored in the conversation and sent to the model. */
+    static final int MAX_RESULT_LENGTH = 32_000;
+
+    private static final String TRUNCATED = "\n[truncated]";
     private static final ModelTool ASK_USER_TOOL = new ModelTool(ASK_USER,
             "Asks the user a question and waits for the answer. Use it only when you cannot continue without the "
                     + "answer. Do not use it to confirm a tool call, as the user is asked for that automatically.",
@@ -154,6 +168,12 @@ public class ToolLoopImpl implements ToolLoop {
                 String message = Objects.requireNonNullElse(e.getMessage(), text(locale, MODEL_FAILED));
                 throw changed ? new UnrecoverableInterpretationException(message, e)
                         : new InterpretationException(message, e);
+            } catch (RuntimeException e) {
+                // a model reports its failures with a ChatModelException, so this is a defect in the add-on
+                logger.warn("The model failed unexpectedly", e);
+                String message = text(locale, MODEL_FAILED);
+                throw changed ? new UnrecoverableInterpretationException(message, e)
+                        : new InterpretationException(message, e);
             }
 
             String thinking = reply.thinking();
@@ -192,7 +212,14 @@ public class ToolLoopImpl implements ToolLoop {
             messages.add(new ModelMessage.ToolCalls(reply.toolCalls(), thinking));
             boolean stored = false;
             boolean failed = false;
+            int calls = 0;
             for (ModelToolCall call : reply.toolCalls()) {
+                if (++calls > MAX_CALLS_PER_REPLY) {
+                    // model APIs reject a request in which a call has no result
+                    messages.add(new ModelMessage.ToolResult(call.id(), call.name(), TOO_MANY_CALLS_RESULT));
+                    failed = true;
+                    continue;
+                }
                 if (canAsk && ASK_USER.equals(call.name())) {
                     messages.add(new ModelMessage.ToolResult(call.id(), call.name(),
                             question(List.of(call)).isEmpty() ? NO_QUESTION_RESULT : NOT_ASKED_RESULT));
@@ -216,14 +243,14 @@ public class ToolLoopImpl implements ToolLoop {
                 thinking = null;
                 Outcome outcome = executor.call(uid, call.arguments(), toolContext, false);
                 String result = outcome.status() == Outcome.Status.NEEDS_CONFIRMATION ? NOT_CONFIRMED_RESULT
-                        : outcome.text();
+                        : shorten(outcome.text());
                 addMessage(conversation, ConversationRole.TOOL_RETURN, result);
                 messages.add(new ModelMessage.ToolResult(call.id(), call.name(), result));
                 changed = changed || hasChanged(tool, outcome);
                 failed = failed || outcome.status() != Outcome.Status.DONE;
 
                 if (outcome.status() == Outcome.Status.STOPPED) {
-                    throw new UnrecoverableInterpretationException(outcome.text());
+                    throw new UnrecoverableInterpretationException(result);
                 }
                 if (outcome.status() == Outcome.Status.NEEDS_CONFIRMATION && !context.canReply()) {
                     String answer = confirmations.unavailable(outcome.text(), locale);
@@ -332,7 +359,7 @@ public class ToolLoopImpl implements ToolLoop {
             String id = Objects.requireNonNullElse(call.callId(), historyCallId(callMessage.id()));
             String name = ToolNames.forModel(call.tool());
             calls.add(new ModelToolCall(id, name, new LinkedHashMap<>(call.params()), call.providerData()));
-            results.add(new ModelMessage.ToolResult(id, name, stored.get(i + 1).content()));
+            results.add(new ModelMessage.ToolResult(id, name, shorten(stored.get(i + 1).content())));
             i += 2;
         }
         if (!calls.isEmpty()) {
@@ -359,19 +386,32 @@ public class ToolLoopImpl implements ToolLoop {
         int callMessageId = addMessage(conversation, ConversationRole.TOOL_CALL,
                 new ToolCall(uid, confirmed.arguments()).toJson());
         Outcome outcome = executor.call(uid, new HashMap<>(confirmed.arguments()), confirmed.context(), true);
-        addMessage(conversation, ConversationRole.TOOL_RETURN, outcome.text());
+        String result = shorten(outcome.text());
+        addMessage(conversation, ConversationRole.TOOL_RETURN, result);
 
         // the same id as in the history of later requests
         String id = historyCallId(callMessageId);
         String name = ToolNames.forModel(uid);
         messages.add(new ModelMessage.ToolCalls(
                 List.of(new ModelToolCall(id, name, new LinkedHashMap<>(confirmed.arguments()), null))));
-        messages.add(new ModelMessage.ToolResult(id, name, outcome.text()));
+        messages.add(new ModelMessage.ToolResult(id, name, result));
 
         if (outcome.status() == Outcome.Status.STOPPED) {
-            throw new UnrecoverableInterpretationException(outcome.text());
+            throw new UnrecoverableInterpretationException(result);
         }
         return hasChanged(tool, outcome);
+    }
+
+    /**
+     * Cuts a tool result that is longer than {@value #MAX_RESULT_LENGTH} characters and marks it as cut.
+     */
+    private static String shorten(String result) {
+        if (result.length() <= MAX_RESULT_LENGTH) {
+            return result;
+        }
+        int end = Character.isHighSurrogate(result.charAt(MAX_RESULT_LENGTH - 1)) ? MAX_RESULT_LENGTH - 1
+                : MAX_RESULT_LENGTH;
+        return result.substring(0, end) + TRUNCATED;
     }
 
     private static String text(Locale locale, String key) {
