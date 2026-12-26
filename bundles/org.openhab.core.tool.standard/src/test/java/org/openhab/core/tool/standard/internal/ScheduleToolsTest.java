@@ -334,6 +334,17 @@ public class ScheduleToolsTest {
     }
 
     @Test
+    public void onceIsRemovedWhenItsItemIsMissing() throws ToolException, ItemNotFoundException {
+        String uid = schedules.addOnce(item, "OFF", ZonedDateTime.now(), ALICE.caller()).uid();
+        when(itemRegistry.getItem("Light")).thenThrow(new ItemNotFoundException("Light"));
+
+        run(uid);
+
+        verify(eventPublisher, never()).post(any());
+        assertTrue(rules.isEmpty(), "It cannot run again");
+    }
+
+    @Test
     public void scheduleWithoutAUserFollowsTheImplicitUserRole() throws ToolException {
         commandTool.call(WEEKLY, CONTEXT);
         String uid = rules.keySet().iterator().next();
@@ -358,7 +369,7 @@ public class ScheduleToolsTest {
     }
 
     @Test
-    public void scheduleStoredWithoutACheckIsCheckedWithoutAUser() {
+    public void ruleWithAnotherActionIsNotListedOrCancelled() throws ToolException {
         Rule rule = RuleBuilder.create(Schedules.UID_PREFIX + "old").withName("Light: ON").withTags("Schedule")
                 .withTriggers(ModuleBuilder.createTrigger().withId("1").withTypeUID("timer.GenericCronTrigger")
                         .withConfiguration(new Configuration(Map.of("cronExpression", "0 0 7 ? * MON"))).build())
@@ -366,14 +377,11 @@ public class ScheduleToolsTest {
                         .withConfiguration(new Configuration(Map.of("itemName", "Light", "command", "ON"))).build())
                 .build();
         rules.put(rule.getUID(), rule);
-        status(rule.getUID(), RuleStatus.IDLE);
-        run(rule.getUID());
-        verify(eventPublisher).post(any());
+        fullAccess = true;
 
-        itemPermission = ItemPermission.NO_ACCESS;
-
-        clearInvocations(eventPublisher);
-        assertNotSentAndRemoved();
+        assertEquals("No commands are scheduled.", listTool.call(Map.of(), ADMIN));
+        assertThrows(ToolException.class, () -> cancelTool.call(Map.of("id", rule.getUID()), ADMIN));
+        assertSame(rule, rules.get(rule.getUID()));
     }
 
     @Test
@@ -426,6 +434,58 @@ public class ScheduleToolsTest {
 
         assertTrue(listTool.call(Map.of(), ALICE).startsWith("- " + uid + ": "));
         assertEquals("Cancelled command 'ON' for item 'Light'.", cancelTool.call(Map.of("id", uid), BOB));
+    }
+
+    @Test
+    public void scheduleWithoutAUserIsNotSharedWithThoseWhoMayNotCommandTheItem() throws ToolException {
+        commandTool.call(WEEKLY, CONTEXT);
+        String uid = rules.keySet().iterator().next();
+
+        itemPermission = ItemPermission.READ_ONLY;
+        assertThrows(ToolException.class, () -> cancelTool.call(Map.of("id", uid), ALICE));
+
+        itemPermission = ItemPermission.NO_ACCESS;
+        assertEquals("No commands are scheduled.", listTool.call(Map.of(), ALICE));
+        assertThrows(ToolException.class, () -> cancelTool.call(Map.of("id", uid), ALICE));
+        assertEquals(1, rules.size());
+    }
+
+    @Test
+    public void ownerListsSchedulesOfAHiddenItemLikeThoseOfAMissingOne() throws ToolException {
+        item.setLabel("Kitchen Light");
+        commandTool.call(WEEKLY, ALICE);
+        String uid = rules.keySet().iterator().next();
+        assertTrue(listTool.call(Map.of(), ALICE)
+                .startsWith("- " + uid + ": 'ON' to Light \"Kitchen Light\", repeated, next at "));
+
+        itemPermission = ItemPermission.NO_ACCESS;
+        String hidden = listTool.call(Map.of(), ALICE);
+        assertTrue(hidden.startsWith("- " + uid + ": 'ON' to Light, repeated, next at "), hidden);
+
+        itemPermission = ItemPermission.READ_WRITE;
+        when(itemRegistry.get("Light")).thenReturn(null);
+        assertEquals(hidden, listTool.call(Map.of(), ALICE));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ItemPermission.class, names = { "NO_ACCESS", "READ_ONLY" })
+    public void ownerCancelsScheduleOfAnItemHiddenOrMadeReadOnly(ItemPermission permission) throws ToolException {
+        commandTool.call(WEEKLY, ALICE);
+        itemPermission = permission;
+
+        assertEquals("Cancelled command 'ON' for item 'Light'.",
+                cancelTool.call(Map.of("id", rules.keySet().iterator().next()), ALICE));
+        assertTrue(rules.isEmpty());
+    }
+
+    @Test
+    public void ownerCancelsScheduleOfAMissingItem() throws ToolException {
+        commandTool.call(WEEKLY, ALICE);
+        when(itemRegistry.get("Light")).thenReturn(null);
+
+        assertEquals("Cancelled command 'ON' for item 'Light'.",
+                cancelTool.call(Map.of("id", rules.keySet().iterator().next()), ALICE));
+        assertTrue(rules.isEmpty());
     }
 
     @Test

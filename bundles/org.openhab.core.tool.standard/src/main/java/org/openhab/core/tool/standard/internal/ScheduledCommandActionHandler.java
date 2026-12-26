@@ -41,7 +41,8 @@ import org.slf4j.LoggerFactory;
  * <p>
  * Each time, it checks the command as the {@link ScheduleCommandTool} did when it was scheduled, for the owner of the
  * schedule with the roles the user has now. A schedule whose command may not be sent any more is removed. Nothing is
- * sent while the Item does not exist.
+ * sent while the Item does not exist: a repeating schedule is kept for its next time, one that is sent once is removed
+ * by the {@link Schedules} like after any other run.
  *
  * @author Dan Cunningham - Initial contribution
  */
@@ -82,7 +83,8 @@ class ScheduledCommandActionHandler extends BaseActionModuleHandler {
         try {
             itemRegistry.getItem(itemName);
         } catch (ItemNotFoundException e) {
-            // The schedule is kept, as an item can be missing for a moment, for example while its file is loaded again.
+            // A repeating schedule is kept, as an item can be missing for a moment, for example while its file is
+            // loaded again. One that is sent once cannot run again and is removed after this run.
             logger.debug("Not sending the command of schedule '{}', as item '{}' does not exist", ruleUID, itemName);
             return null;
         }

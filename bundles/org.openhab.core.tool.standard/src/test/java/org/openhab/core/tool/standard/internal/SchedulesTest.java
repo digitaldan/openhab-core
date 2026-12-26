@@ -93,10 +93,6 @@ public class SchedulesTest {
             rules.put(rule.getUID(), rule);
             return rule;
         });
-        when(ruleRegistry.update(any())).thenAnswer(invocation -> {
-            Rule rule = invocation.getArgument(0);
-            return rules.put(rule.getUID(), rule);
-        });
     }
 
     @Test
@@ -276,27 +272,52 @@ public class SchedulesTest {
     }
 
     @Test
-    public void uncheckedActionIsReplacedOnStart() {
-        Rule rule = uncheckedRule("0 0 7 ? * MON");
+    public void ruleWithAnotherActionIsNotASchedule() {
+        when(toolPermissions.hasFullAccess(ADMIN)).thenReturn(true);
+        Rule rule = otherRule("old", "0 0 7 ? * MON");
 
         new Schedules(ruleRegistry, ruleManager, toolPermissions, clock);
+        status(rule.getUID(), RuleStatus.RUNNING);
+        status(rule.getUID(), RuleStatus.IDLE);
 
-        assertChecked(rule);
+        assertEquals(List.of(), schedules.getAll(ADMIN));
+        assertFalse(schedules.remove(rule.getUID()));
+        assertSame(rule, rules.get(rule.getUID()));
+        verify(ruleRegistry, never()).update(any());
     }
 
     @Test
-    public void uncheckedActionIsReplacedWhenItsRuleIsLoadedLater() {
-        Rule rule = uncheckedRule("0 0 7 ? * MON");
+    public void rulesWithAnotherActionDoNotCountTowardsTheLimits() throws ToolException {
+        for (int i = 0; i < Schedules.MAX_SCHEDULES; i++) {
+            otherRule("old" + i, "0 0 7 ? * MON");
+        }
 
-        status(rule.getUID(), RuleStatus.RUNNING);
-        assertSame(rule, rules.get(rule.getUID()), "A rule is not changed while it runs");
+        schedules.addOnce(item, "OFF", NOW.plusMinutes(20), CALLER);
 
-        status(rule.getUID(), RuleStatus.IDLE);
-        assertChecked(rule);
+        assertEquals(Schedules.MAX_SCHEDULES + 1, rules.size());
     }
 
-    private Rule uncheckedRule(String cronExpression) {
-        Rule rule = RuleBuilder.create(Schedules.UID_PREFIX + "old").withName("Light: ON").withTags("Schedule")
+    @Test
+    public void ruleWithAnotherActionIsKeptAfterItsTime() {
+        Rule rule = otherRule("old", "0 20 12 24 6 ? 2026");
+        setTime(NOW.plusMinutes(20));
+
+        status(rule.getUID(), RuleStatus.RUNNING);
+        status(rule.getUID(), RuleStatus.IDLE);
+        assertSame(rule, rules.get(rule.getUID()), "After its run");
+
+        setTime(NOW.plusHours(1));
+        status(rule.getUID(), RuleStatus.IDLE);
+        schedules.getAll(CALLER);
+        new Schedules(ruleRegistry, ruleManager, toolPermissions, clock);
+        assertSame(rule, rules.get(rule.getUID()), "After its time has passed");
+    }
+
+    /**
+     * Adds a rule that has the UID of a schedule, but not its action.
+     */
+    private Rule otherRule(String id, String cronExpression) {
+        Rule rule = RuleBuilder.create(Schedules.UID_PREFIX + id).withName("Light: ON").withTags("Schedule")
                 .withTriggers(ModuleBuilder.createTrigger().withId("1").withTypeUID("timer.GenericCronTrigger")
                         .withConfiguration(new Configuration(Map.of("cronExpression", cronExpression))).build())
                 .withActions(ModuleBuilder.createAction().withId("2").withTypeUID("core.ItemCommandAction")
@@ -304,19 +325,6 @@ public class SchedulesTest {
                 .build();
         rules.put(rule.getUID(), rule);
         return rule;
-    }
-
-    private void assertChecked(Rule old) {
-        Rule rule = Objects.requireNonNull(rules.get(old.getUID()));
-        assertEquals("tool.ScheduledCommandAction", rule.getActions().getFirst().getTypeUID());
-        assertEquals(Map.of("itemName", "Light", "command", "ON"),
-                rule.getActions().getFirst().getConfiguration().getProperties());
-        assertEquals(old.getTriggers().getFirst().getConfiguration().getProperties(),
-                rule.getTriggers().getFirst().getConfiguration().getProperties());
-        assertEquals("Light: ON", rule.getName());
-        Schedule schedule = schedules.getAll(ALICE).getFirst();
-        assertEquals(old.getUID(), schedule.uid());
-        assertNull(schedule.owner());
     }
 
     private void setTime(ZonedDateTime time) {

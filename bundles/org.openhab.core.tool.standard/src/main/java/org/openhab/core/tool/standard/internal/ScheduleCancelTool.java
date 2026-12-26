@@ -86,8 +86,10 @@ public class ScheduleCancelTool implements Tool {
     @Override
     public String call(Map<String, Object> params, ToolContext context) throws ToolException {
         String id = String.valueOf(params.get("id")).trim();
-        for (Schedule schedule : schedules.getAll(context.caller())) {
-            if (schedule.uid().equals(id) && canCommand(schedule.itemName(), context.caller())
+        ToolCaller caller = context.caller();
+        for (Schedule schedule : schedules.getAll(caller)) {
+            // Owners can always cancel their schedules, as these count towards their limit.
+            if (schedule.uid().equals(id) && (schedule.isOwnedBy(caller) || canCommand(schedule.itemName(), caller))
                     && schedules.remove(id)) {
                 return "Cancelled command '" + schedule.command() + "' for item '" + schedule.itemName() + "'.";
             }

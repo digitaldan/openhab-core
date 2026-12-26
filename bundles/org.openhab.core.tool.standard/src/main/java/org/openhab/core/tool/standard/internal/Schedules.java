@@ -88,8 +88,6 @@ public class Schedules implements EventSubscriber {
     private static final String SCHEDULE_TAG = "Schedule";
     private static final String CRON_TRIGGER = "timer.GenericCronTrigger";
     private static final String CRON_EXPRESSION = "cronExpression";
-    // Schedules were first stored with this action, which sends the command without a check.
-    private static final String UNCHECKED_COMMAND_ACTION = "core.ItemCommandAction";
     private static final Pattern ONCE = Pattern.compile("(\\d+) (\\d+) (\\d+) (\\d+) (\\d+) \\? (\\d{4})");
     // Timers may fire slightly early.
     private static final Duration TOLERANCE = Duration.ofSeconds(1);
@@ -117,6 +115,17 @@ public class Schedules implements EventSubscriber {
      */
     record Schedule(String uid, String itemName, String command, @Nullable String owner,
             @Nullable ZonedDateTime nextRun, boolean once, boolean enabled) {
+
+        /**
+         * Returns whether a caller scheduled it. A schedule without a user has no owner.
+         *
+         * @param caller the caller
+         * @return whether the caller is its owner
+         */
+        boolean isOwnedBy(ToolCaller caller) {
+            String owner = this.owner;
+            return owner != null && owner.equals(caller.user());
+        }
     }
 
     @Activate
@@ -134,7 +143,6 @@ public class Schedules implements EventSubscriber {
         this.toolPermissions = toolPermissions;
         this.clock = clock;
         removeMissed();
-        rules().forEach(this::replaceUncheckedAction);
     }
 
     /**
@@ -224,8 +232,8 @@ public class Schedules implements EventSubscriber {
     List<Schedule> getAll(ToolCaller caller) {
         removeMissed();
         boolean fullAccess = toolPermissions.hasFullAccess(caller);
-        return rules().stream().map(this::toSchedule).filter(Objects::nonNull).map(Objects::requireNonNull).filter(
-                schedule -> fullAccess || schedule.owner() == null || Objects.equals(schedule.owner(), caller.user()))
+        return rules().stream().map(this::toSchedule)
+                .filter(schedule -> fullAccess || schedule.owner() == null || schedule.isOwnedBy(caller))
                 .sorted(Comparator.comparing(Schedule::nextRun, Comparator.nullsLast(Comparator.naturalOrder())))
                 .toList();
     }
@@ -237,7 +245,8 @@ public class Schedules implements EventSubscriber {
      * @return whether it was removed
      */
     boolean remove(String uid) {
-        return uid.startsWith(UID_PREFIX) && ruleRegistry.remove(uid) != null;
+        Rule rule = ruleRegistry.get(uid);
+        return rule != null && isSchedule(rule) && ruleRegistry.remove(uid) != null;
     }
 
     /**
@@ -272,11 +281,13 @@ public class Schedules implements EventSubscriber {
         }
         if (wasRefused) {
             ruleRegistry.remove(uid);
-        } else if (finished && isPast(rule, TOLERANCE.negated())) {
-            logger.debug("Removing '{}', as its command was sent", rule.getName());
-            ruleRegistry.remove(uid);
-        } else if (!removeIfMissed(rule)) {
-            replaceUncheckedAction(rule);
+        } else if (isSchedule(rule)) {
+            if (finished && isPast(rule, TOLERANCE.negated())) {
+                logger.debug("Removing '{}', as it has run", rule.getName());
+                ruleRegistry.remove(uid);
+            } else {
+                removeIfMissed(rule);
+            }
         }
     }
 
@@ -284,28 +295,12 @@ public class Schedules implements EventSubscriber {
         rules().forEach(this::removeIfMissed);
     }
 
-    private boolean removeIfMissed(Rule rule) {
+    private void removeIfMissed(Rule rule) {
         if (!running.contains(rule.getUID()) && isPast(rule, GRACE_PERIOD)) {
             logger.info("Removing '{}', as openHAB or the rule was not active when its command was due",
                     rule.getName());
             ruleRegistry.remove(rule.getUID());
-            return true;
         }
-        return false;
-    }
-
-    private void replaceUncheckedAction(Rule rule) {
-        List<Action> actions = rule.getActions();
-        if (actions.stream().noneMatch(action -> UNCHECKED_COMMAND_ACTION.equals(action.getTypeUID()))) {
-            return;
-        }
-        // It keeps its configuration, which has no owner, so its command is sent as for a caller without a user.
-        List<Action> checked = actions.stream()
-                .map(action -> UNCHECKED_COMMAND_ACTION.equals(action.getTypeUID())
-                        ? ModuleBuilder.createAction(action).withTypeUID(COMMAND_ACTION).build()
-                        : action)
-                .toList();
-        ruleRegistry.update(RuleBuilder.create(rule).withActions(checked).build());
     }
 
     private static @Nullable String owner(Rule rule) {
@@ -315,19 +310,28 @@ public class Schedules implements EventSubscriber {
     }
 
     private List<Rule> rules() {
-        return ruleRegistry.stream().filter(rule -> rule.getUID().startsWith(UID_PREFIX)).toList();
+        return ruleRegistry.stream().filter(Schedules::isSchedule).toList();
     }
 
-    private @Nullable Schedule toSchedule(Rule rule) {
-        // The user may have changed the rule.
+    /**
+     * Returns whether a rule is a schedule as it is stored by this class. Any other rule is left alone, as the user may
+     * have changed it or given it the UID of a schedule.
+     */
+    private static boolean isSchedule(Rule rule) {
         List<Action> actions = rule.getActions();
-        String cronExpression = cronExpression(rule);
-        if (cronExpression == null || actions.size() != 1 || !COMMAND_ACTION.equals(actions.getFirst().getTypeUID())
-                || !(actions.getFirst().getConfiguration().get(ITEM_NAME) instanceof String itemName)
-                || !(actions.getFirst().getConfiguration().get(COMMAND) instanceof String command)) {
-            return null;
+        if (!rule.getUID().startsWith(UID_PREFIX) || cronExpression(rule) == null || actions.size() != 1
+                || !COMMAND_ACTION.equals(actions.getFirst().getTypeUID())) {
+            return false;
         }
-        return new Schedule(rule.getUID(), itemName, command, owner(rule), nextRun(cronExpression),
+        Configuration configuration = actions.getFirst().getConfiguration();
+        return configuration.get(ITEM_NAME) instanceof String && configuration.get(COMMAND) instanceof String;
+    }
+
+    private Schedule toSchedule(Rule rule) {
+        Configuration configuration = rule.getActions().getFirst().getConfiguration();
+        String cronExpression = Objects.requireNonNull(cronExpression(rule));
+        return new Schedule(rule.getUID(), String.valueOf(configuration.get(ITEM_NAME)),
+                String.valueOf(configuration.get(COMMAND)), owner(rule), nextRun(cronExpression),
                 isOnce(cronExpression), !Boolean.FALSE.equals(ruleManager.isEnabled(rule.getUID())));
     }
 

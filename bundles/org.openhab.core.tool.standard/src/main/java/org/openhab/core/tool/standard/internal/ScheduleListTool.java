@@ -24,6 +24,7 @@ import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.tool.Tool;
 import org.openhab.core.tool.ToolAccess;
+import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolEffect;
 import org.openhab.core.tool.ToolException;
@@ -94,14 +95,20 @@ public class ScheduleListTool implements Tool {
     @Override
     public String call(Map<String, Object> params, ToolContext context) throws ToolException {
         StringBuilder result = new StringBuilder();
-        for (Schedule schedule : schedules.getAll(context.caller())) {
+        ToolCaller caller = context.caller();
+        for (Schedule schedule : schedules.getAll(caller)) {
             Item item = itemRegistry.get(schedule.itemName());
-            if (item == null || !itemPermissionResolver.isAccessible(item, context.caller())) {
+            if (item != null && !itemPermissionResolver.isAccessible(item, caller)) {
+                // A hidden item is shown like one that does not exist.
+                item = null;
+            }
+            // Owners always see their schedules, as these count towards their limit, but only what they entered.
+            if (item == null && !schedule.isOwnedBy(caller)) {
                 continue;
             }
             result.append("- ").append(schedule.uid()).append(": '").append(schedule.command()).append("' to ")
-                    .append(item.getName());
-            String label = item.getLabel();
+                    .append(schedule.itemName());
+            String label = item == null ? null : item.getLabel();
             if (label != null && !label.isBlank()) {
                 result.append(" \"").append(label).append("\"");
             }
