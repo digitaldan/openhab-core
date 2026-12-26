@@ -53,6 +53,8 @@ import org.openhab.core.io.mcp.client.internal.FakeAuthorizationServer.Answer;
 import org.openhab.core.io.net.http.HttpClientFactory;
 import org.openhab.core.test.storage.VolatileStorage;
 
+import com.google.gson.Gson;
+
 /**
  * Tests for {@link McpOAuth} against an authorization server that runs in the test.
  *
@@ -266,6 +268,17 @@ public class McpOAuthTest {
 
         oauth.logout(SERVER_ID);
         assertEquals("write tools", startLogin(challenge).get("scope"));
+    }
+
+    @Test
+    public void readsARecordStoredBeforeTheIssuerOfTheClientSecretWasKept() {
+        McpOAuth.McpOAuthRecord record = Objects.requireNonNull(new Gson().fromJson(
+                "{\"resource\":\"https://mcp.example.com/mcp\",\"registrationUnconfirmed\":false,\"scope\":\"tools\"}",
+                McpOAuth.McpOAuthRecord.class));
+
+        assertEquals("https://mcp.example.com/mcp", record.resource());
+        assertEquals("tools", record.scope());
+        assertNull(record.clientSecretIssuer());
     }
 
     private McpOAuth.Tokens login() throws Exception {

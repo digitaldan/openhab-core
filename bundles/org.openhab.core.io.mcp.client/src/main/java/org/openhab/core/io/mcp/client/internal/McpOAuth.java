@@ -50,9 +50,13 @@ import org.slf4j.LoggerFactory;
  * The {@link McpOAuth} logs in to MCP servers with OAuth and gives their connections the access tokens.
  * <p>
  * A login takes the client id the user entered for the server. Without one, it takes openHAB's client metadata
- * document on openHAB Cloud if the authorization server accepts such documents, and otherwise registers a client with
- * the authorization server. A login started with the client document returns to the start page of openHAB Cloud,
- * which sends the browser back to the address the user started from.
+ * document on openHAB Cloud if the authorization server accepts such documents, names itself in its login answers
+ * (RFC 9207) and has an https login address, and otherwise registers a client with the authorization server. A login
+ * started with the client document returns to the start page of openHAB Cloud, which sends the browser back to the
+ * address the user started from.
+ * <p>
+ * A client secret the user entered is only sent to the authorization server of its first login, until the user
+ * enters the secret again.
  * <p>
  * The tokens are kept by the {@link OAuthFactory}, which stores them encrypted. Logins in progress are kept in memory
  * for {@link #LOGIN_TIMEOUT}.
@@ -69,9 +73,11 @@ class McpOAuth {
      * @param registration the client registered for the server, or {@code null} if none was registered
      * @param registrationUnconfirmed whether a login with the registered client was started but did not finish
      * @param scope the scopes granted by the last login, or {@code null} if they are not known
+     * @param clientSecretIssuer the issuer of the authorization server that the user logged in to with the client
+     *            secret entered for the server, or {@code null} if there was no such login
      */
     record McpOAuthRecord(@Nullable String resource, @Nullable Registration registration,
-            boolean registrationUnconfirmed, @Nullable String scope) {
+            boolean registrationUnconfirmed, @Nullable String scope, @Nullable String clientSecretIssuer) {
     }
 
     /**
@@ -440,8 +446,22 @@ class McpOAuth {
         oauthFactory.deleteServiceAndAccessToken(HANDLE_PREFIX + serverId);
         McpOAuthRecord record = records.get(serverId);
         if (record != null) {
-            records.put(serverId,
-                    new McpOAuthRecord(null, record.registration(), record.registrationUnconfirmed(), null));
+            records.put(serverId, new McpOAuthRecord(null, record.registration(), record.registrationUnconfirmed(),
+                    null, record.clientSecretIssuer()));
+        }
+    }
+
+    /**
+     * Forgets which authorization server the client secret of a server was used with, so that the next login may
+     * send the secret to the one the server names then.
+     *
+     * @param serverId the server id
+     */
+    synchronized void forgetClientSecretIssuer(String serverId) {
+        McpOAuthRecord record = records.get(serverId);
+        if (record != null && record.clientSecretIssuer() != null) {
+            records.put(serverId, new McpOAuthRecord(record.resource(), record.registration(),
+                    record.registrationUnconfirmed(), record.scope(), null));
         }
     }
 
@@ -455,7 +475,8 @@ class McpOAuth {
         McpOAuthRecord record = records.get(serverId);
         logout(serverId);
         if (record != null) {
-            records.put(serverId, new McpOAuthRecord(null, record.registration(), true, record.scope()));
+            records.put(serverId,
+                    new McpOAuthRecord(null, record.registration(), true, record.scope(), record.clientSecretIssuer()));
         }
         return true;
     }
@@ -495,12 +516,24 @@ class McpOAuth {
         String clientId = server.clientId();
         if (clientId != null) {
             String secret = server.clientSecret();
+            McpOAuthRecord record = records.get(server.id());
+            String secretIssuer = record == null ? null : record.clientSecretIssuer();
+            // The secret was given out by one authorization server and is of no use to another.
+            if (secret != null && secretIssuer != null && !secretIssuer.equals(authorizationServer.issuer())) {
+                throw new McpLoginException("The server now names the authorization server "
+                        + authorizationServer.issuer() + ", but its client secret was used with " + secretIssuer
+                        + ". Enter the client id and secret again to log in.");
+            }
             return new Client(clientId, secret, callbackUrl, secret != null && authorizationServer.supportsBasicAuth(),
-                    false);
+                    false, true);
         }
         String cloudUrl = this.cloudUrl;
-        if (authorizationServer.clientIdMetadataDocumentSupported() && cloudUrl != null) {
-            return new Client(cloudUrl + CLIENT_DOCUMENT_PATH, null, cloudUrl + RETURN_PATH, false, true);
+        // The client document is the same for every server, so its logins are told apart by the issuer in the answer.
+        // The start page of openHAB Cloud only opens https addresses.
+        if (cloudUrl != null && authorizationServer.clientIdMetadataDocumentSupported()
+                && authorizationServer.issParameterSupported()
+                && "https".equalsIgnoreCase(authorizationServer.authorizationEndpoint().getScheme())) {
+            return new Client(cloudUrl + CLIENT_DOCUMENT_PATH, null, cloudUrl + RETURN_PATH, false, true, false);
         }
         if (authorizationServer.registrationEndpoint() != null) {
             McpOAuthRecord record = records.get(server.id());
@@ -514,9 +547,9 @@ class McpOAuth {
                 logger.debug("Registered client {} for MCP server '{}'", registration.clientId(), server.id());
             }
             records.put(server.id(), new McpOAuthRecord(record == null ? null : record.resource(), registration, true,
-                    record == null ? null : record.scope()));
+                    record == null ? null : record.scope(), record == null ? null : record.clientSecretIssuer()));
             return new Client(registration.clientId(), registration.clientSecret(), callbackUrl,
-                    registration.basicAuth(), false);
+                    registration.basicAuth(), false, false);
         }
         throw new McpLoginException("The authorization server " + authorizationServer.issuer()
                 + " needs a client id. Enter the client id that its provider gave you.");
@@ -546,7 +579,9 @@ class McpOAuth {
         McpOAuthRecord record = records.get(login.serverId());
         records.put(login.serverId(),
                 new McpOAuthRecord(login.resource(), record == null ? null : record.registration(), false,
-                        grantedScope == null || grantedScope.isBlank() ? login.scope() : grantedScope));
+                        grantedScope == null || grantedScope.isBlank() ? login.scope() : grantedScope,
+                        client.entered() && client.clientSecret() != null ? login.issuer()
+                                : record == null ? null : record.clientSecretIssuer()));
     }
 
     private synchronized @Nullable TokenService service(String serverId) {
@@ -617,9 +652,10 @@ class McpOAuth {
      * @param redirectUri the redirect URI
      * @param basicAuth whether the client secret is sent in the {@code Authorization} header
      * @param relayed whether the login returns through the start page of openHAB Cloud
+     * @param entered whether the user entered the client id
      */
     private record Client(String clientId, @Nullable String clientSecret, String redirectUri, boolean basicAuth,
-            boolean relayed) {
+            boolean relayed, boolean entered) {
 
         @Override
         public String toString() {

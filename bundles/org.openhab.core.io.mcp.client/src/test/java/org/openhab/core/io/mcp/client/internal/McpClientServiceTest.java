@@ -44,6 +44,8 @@ import org.eclipse.jetty.server.ServerConnector;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openhab.core.auth.client.oauth2.OAuthFactory;
 import org.openhab.core.auth.oauth2client.internal.InMemoryOAuthFactory;
 import org.openhab.core.common.registry.ProviderChangeListener;
@@ -92,6 +94,7 @@ public class McpClientServiceTest extends JavaTest {
     private static final ToolContext CONTEXT = ToolContext.of(ToolCaller.anonymous(ToolSource.MODEL, null), null);
     private static final String CALLBACK_URL = "http://openhab.local:8080/mcp/oauth/callback";
     private static final String CLOUD_URL = "https://cloud.example.com";
+    private static final String HTTPS_AUTHORIZE_URL = "https://login.example.com/authorize";
 
     private record Request(String path, String authorization) {
     }
@@ -478,6 +481,7 @@ public class McpClientServiceTest extends JavaTest {
     @Test
     public void usesTheClientDocumentWhenTheServerAcceptsIt() throws Exception {
         authorizationServer.clientDocumentSupported = true;
+        authorizationServer.authorizationEndpoint = HTTPS_AUTHORIZE_URL;
         service.modified(Map.of("cloudUrl", CLOUD_URL + "/"));
         acceptTokensFrom(1);
         put("search", update(url(), true));
@@ -489,7 +493,7 @@ public class McpClientServiceTest extends JavaTest {
         Map<String, String> fragment = parameters(URI.create(loginUrl).getRawFragment());
         assertEquals(CALLBACK_URL, fragment.get("return"));
         String authorize = Objects.requireNonNull(fragment.get("authorize"));
-        assertTrue(authorize.startsWith(authorizationServer.issuer() + "/authorize?"), authorize);
+        assertTrue(authorize.startsWith(HTTPS_AUTHORIZE_URL + "?"), authorize);
         Map<String, String> query = query(authorize);
         assertEquals(CLOUD_URL + "/oauth-client/openhab.json", query.get("client_id"));
         assertEquals(CLOUD_URL + "/oauth-client/return", query.get("redirect_uri"));
@@ -505,6 +509,7 @@ public class McpClientServiceTest extends JavaTest {
     @Test
     public void registersAClientWhenTheClientDocumentIsOff() throws Exception {
         authorizationServer.clientDocumentSupported = true;
+        authorizationServer.authorizationEndpoint = HTTPS_AUTHORIZE_URL;
         service.modified(Map.of("clientDocument", false));
         acceptTokensFrom(1);
         put("search", update(url(), true));
@@ -513,6 +518,38 @@ public class McpClientServiceTest extends JavaTest {
         Map<String, String> query = query(service.startLogin("search", CALLBACK_URL));
 
         assertEquals("registered-1", query.get("client_id"));
+    }
+
+    @Test
+    public void registersAClientWhenTheLoginAnswerDoesNotNameTheIssuer() throws Exception {
+        authorizationServer.clientDocumentSupported = true;
+        authorizationServer.authorizationEndpoint = HTTPS_AUTHORIZE_URL;
+        authorizationServer.issParameterSupported = false;
+        service.modified(Map.of("cloudUrl", CLOUD_URL));
+        acceptTokensFrom(1);
+        put("search", update(url(), true));
+        waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
+
+        String loginUrl = service.startLogin("search", CALLBACK_URL);
+
+        assertTrue(loginUrl.startsWith(HTTPS_AUTHORIZE_URL + "?"), loginUrl);
+        assertEquals("registered-1", query(loginUrl).get("client_id"));
+        assertEquals(CALLBACK_URL, query(loginUrl).get("redirect_uri"));
+    }
+
+    @Test
+    public void registersAClientWhenTheLoginAddressIsNotHttps() throws Exception {
+        authorizationServer.clientDocumentSupported = true;
+        service.modified(Map.of("cloudUrl", CLOUD_URL));
+        acceptTokensFrom(1);
+        put("search", update(url(), true));
+        waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
+
+        String loginUrl = service.startLogin("search", CALLBACK_URL);
+
+        assertTrue(loginUrl.startsWith(authorizationServer.issuer() + "/authorize?"), loginUrl);
+        assertEquals("registered-1", query(loginUrl).get("client_id"));
+        assertEquals(CALLBACK_URL, query(loginUrl).get("redirect_uri"));
     }
 
     @Test
@@ -530,6 +567,68 @@ public class McpClientServiceTest extends JavaTest {
         FakeAuthorizationServer.TokenRequest tokenRequest = authorizationServer.tokenRequests.getFirst();
         assertEquals("my-secret", tokenRequest.parameters().get("client_secret"));
         assertTrue(info("search").config().clientSecret() != null);
+    }
+
+    @Test
+    public void sendsTheClientSecretOnlyToTheAuthorizationServerOfItsFirstLogin() throws Exception {
+        acceptTokensFrom(1);
+        put("search", new ServerUpdate(url(), true, false, false, "my-client", null, "my-secret"));
+        waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
+        finishLogin(query(service.startLogin("search", CALLBACK_URL)));
+        String firstIssuer = authorizationServer.issuer();
+        authorizationServer.issuerPath = "/other";
+
+        McpLoginException exception = assertThrows(McpLoginException.class,
+                () -> service.startLogin("search", CALLBACK_URL));
+
+        String message = Objects.requireNonNull(exception.getMessage());
+        assertTrue(message.contains(firstIssuer) && message.contains(authorizationServer.issuer()), message);
+        assertTrue(message.contains("Enter the client id and secret again"), message);
+        assertFalse(message.contains("my-secret"), message);
+        // Neither a logout nor saving the server without its secret changes that.
+        service.logout("search");
+        put("search", new ServerUpdate(url(), true, true, false, "my-client", null, null));
+        assertThrows(McpLoginException.class, () -> service.startLogin("search", CALLBACK_URL));
+        assertEquals(1, authorizationServer.tokenRequests.size());
+
+        authorizationServer.issuerPath = "/auth";
+        finishLogin(query(service.startLogin("search", CALLBACK_URL)));
+        assertEquals(2, authorizationServer.tokenRequests.size());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    public void sendsTheClientSecretToAnotherAuthorizationServerOnceTheUserAllowsIt(boolean secretEntered)
+            throws Exception {
+        acceptTokensFrom(1);
+        put("search", new ServerUpdate(url(), true, false, false, "my-client", null, "my-secret"));
+        waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
+        finishLogin(query(service.startLogin("search", CALLBACK_URL)));
+        authorizationServer.issuerPath = "/other";
+        assertThrows(McpLoginException.class, () -> service.startLogin("search", CALLBACK_URL));
+
+        // Either the secret is entered again, or the URL changes and the secret is kept for the same host.
+        put("search", new ServerUpdate(secretEntered ? url() : url() + "?changed", true, false, false, "my-client",
+                null, secretEntered ? "my-secret" : null));
+        finishLogin(query(service.startLogin("search", CALLBACK_URL)));
+
+        assertEquals("my-secret", authorizationServer.tokenRequests.getLast().parameters().get("client_secret"));
+        // The secret now belongs to the new authorization server.
+        authorizationServer.issuerPath = "/auth";
+        assertThrows(McpLoginException.class, () -> service.startLogin("search", CALLBACK_URL));
+    }
+
+    @Test
+    public void usesAClientIdWithoutSecretWithAnotherAuthorizationServer() throws Exception {
+        acceptTokensFrom(1);
+        put("search", new ServerUpdate(url(), true, false, false, "my-client", null, null));
+        waitForAssert(() -> assertEquals(McpServerStatus.LOGIN_REQUIRED, info("search").status()));
+        finishLogin(query(service.startLogin("search", CALLBACK_URL)));
+        authorizationServer.issuerPath = "/other";
+
+        String loginUrl = service.startLogin("search", CALLBACK_URL);
+
+        assertEquals("my-client", query(loginUrl).get("client_id"));
     }
 
     @Test

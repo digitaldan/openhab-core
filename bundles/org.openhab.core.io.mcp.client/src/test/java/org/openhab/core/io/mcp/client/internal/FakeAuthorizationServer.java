@@ -71,6 +71,11 @@ public class FakeAuthorizationServer extends HttpServlet {
     public final List<TokenRequest> tokenRequests = new CopyOnWriteArrayList<>();
     public final List<String> registrations = new CopyOnWriteArrayList<>();
     public volatile boolean clientDocumentSupported;
+    public volatile boolean issParameterSupported = true;
+    // The path of the issuer. The endpoints stay below /auth.
+    public volatile String issuerPath = "/auth";
+    // The test's own authorization endpoint when null.
+    public volatile @Nullable String authorizationEndpoint;
     public volatile boolean pkceSupported = true;
     public volatile @Nullable String metadataIssuer;
     public volatile boolean refreshRefused;
@@ -95,7 +100,7 @@ public class FakeAuthorizationServer extends HttpServlet {
     }
 
     public String issuer() {
-        return baseUrl.get() + "/auth";
+        return baseUrl.get() + issuerPath;
     }
 
     public String resourceMetadataUrl() {
@@ -129,15 +134,16 @@ public class FakeAuthorizationServer extends HttpServlet {
         if ("/.well-known/oauth-protected-resource/mcp".equals(path)) {
             json(response, 200, Map.of("resource", baseUrl.get() + "/mcp", "authorization_servers", List.of(issuer()),
                     "scopes_supported", List.of("tools", "profile")));
-        } else if ("/.well-known/oauth-authorization-server/auth".equals(path)) {
+        } else if (("/.well-known/oauth-authorization-server" + issuerPath).equals(path)) {
             String issuer = metadataIssuer;
-            json(response, 200,
-                    Map.of("issuer", issuer == null ? issuer() : issuer, "authorization_endpoint",
-                            issuer() + "/authorize", "token_endpoint", issuer() + "/token", "registration_endpoint",
-                            issuer() + "/register", "code_challenge_methods_supported",
-                            pkceSupported ? List.of("S256") : List.of("plain"), "token_endpoint_auth_methods_supported",
-                            List.of("none"), "client_id_metadata_document_supported", clientDocumentSupported,
-                            "authorization_response_iss_parameter_supported", true));
+            String authorizationEndpoint = this.authorizationEndpoint;
+            String endpoints = baseUrl.get() + "/auth";
+            json(response, 200, Map.of("issuer", issuer == null ? issuer() : issuer, "authorization_endpoint",
+                    authorizationEndpoint == null ? endpoints + "/authorize" : authorizationEndpoint, "token_endpoint",
+                    endpoints + "/token", "registration_endpoint", endpoints + "/register",
+                    "code_challenge_methods_supported", pkceSupported ? List.of("S256") : List.of("plain"),
+                    "token_endpoint_auth_methods_supported", List.of("none"), "client_id_metadata_document_supported",
+                    clientDocumentSupported, "authorization_response_iss_parameter_supported", issParameterSupported));
         } else {
             response.setStatus(404);
         }

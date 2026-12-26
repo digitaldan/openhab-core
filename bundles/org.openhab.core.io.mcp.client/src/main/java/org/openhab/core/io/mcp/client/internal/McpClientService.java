@@ -200,7 +200,8 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
     /**
      * Adds or changes a server and connects to it if it is enabled. Changing the URL or the client id removes the
      * OAuth tokens of the server. The stored access token and client secret are only sent to the scheme, host and port
-     * they were entered for, and the client secret only with its client id.
+     * they were entered for, and the client secret only with its client id and to the authorization server of its
+     * first login. Entering the client secret again lets the next login send it to another authorization server.
      *
      * @param id the server id
      * @param update the server settings
@@ -226,6 +227,8 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
             // Closed before the tokens are removed, as closing still uses them.
             stop(id);
             oauth.forget(id);
+        } else if (update.clientSecret() != null) {
+            oauth.forgetClientSecretIssuer(id);
         }
         servers.put(id, config);
         apply(id);
