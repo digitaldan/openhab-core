@@ -50,7 +50,7 @@ import org.osgi.service.component.annotations.Reference;
  * @author Dan Cunningham - Initial contribution
  */
 @NonNullByDefault
-@Component(service = Tool.class, immediate = true)
+@Component(service = { Tool.class, ScheduleCommandTool.class }, immediate = true)
 public class ScheduleCommandTool implements Tool {
     public static final String ID = "schedule-command";
 
@@ -128,13 +128,13 @@ public class ScheduleCommandTool implements Tool {
             }
             List<DayOfWeek> days = list.stream().map(day -> DayOfWeek.valueOf(String.valueOf(day))).distinct().sorted()
                     .toList();
-            schedule = schedules.addWeekly(item, command, timeOfDay, days);
+            schedule = schedules.addWeekly(item, command, timeOfDay, days, context.caller());
             Locale locale = context.locale();
             repeat = " every " + days.stream()
                     .map(day -> day.getDisplayName(TextStyle.FULL, locale != null ? locale : Locale.getDefault()))
                     .collect(Collectors.joining(", ")) + ", next";
         } else {
-            schedule = schedules.addOnce(item, command, parseTime(timeText, timeOfDay));
+            schedule = schedules.addOnce(item, command, parseTime(timeText, timeOfDay), context.caller());
         }
         ZonedDateTime nextRun = schedule.nextRun();
         return "Scheduled command '" + command + "' for item '" + item.getName() + "'" + repeat + " at "

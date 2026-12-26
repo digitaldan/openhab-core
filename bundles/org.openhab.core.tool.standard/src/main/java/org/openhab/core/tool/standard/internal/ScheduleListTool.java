@@ -94,7 +94,7 @@ public class ScheduleListTool implements Tool {
     @Override
     public String call(Map<String, Object> params, ToolContext context) throws ToolException {
         StringBuilder result = new StringBuilder();
-        for (Schedule schedule : schedules.getAll()) {
+        for (Schedule schedule : schedules.getAll(context.caller())) {
             Item item = itemRegistry.get(schedule.itemName());
             if (item == null || !itemPermissionResolver.isAccessible(item, context.caller())) {
                 continue;

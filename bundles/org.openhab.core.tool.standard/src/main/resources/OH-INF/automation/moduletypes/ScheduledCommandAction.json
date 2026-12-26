@@ -1,0 +1,41 @@
+{
+	"actions": [
+		{
+			"uid": "tool.ScheduledCommandAction",
+			"label": "send a scheduled command",
+			"description": "Sends a command that an assistant scheduled, as long as its user may still send it. Used by the commands scheduled with voice, chat or AI assistants.",
+			"visibility": "HIDDEN",
+			"configDescriptions": [
+				{
+					"name": "itemName",
+					"type": "TEXT",
+					"label": "Item",
+					"context": "item",
+					"description": "the name of the item",
+					"required": true
+				},
+				{
+					"name": "command",
+					"type": "TEXT",
+					"label": "Command",
+					"description": "the command to be sent",
+					"required": true
+				},
+				{
+					"name": "owner",
+					"type": "TEXT",
+					"label": "User",
+					"description": "the name of the user who scheduled the command. The command is only sent while this user may send it. Without a user, it is sent with the access of requests without a login.",
+					"required": false
+				},
+				{
+					"name": "source",
+					"type": "TEXT",
+					"label": "Source",
+					"description": "how the command was scheduled: MODEL, SENTENCE, MCP or RULE",
+					"required": false
+				}
+			]
+		}
+	]
+}
