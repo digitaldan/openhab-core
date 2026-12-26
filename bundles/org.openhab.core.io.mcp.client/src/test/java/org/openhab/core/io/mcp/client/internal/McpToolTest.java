@@ -68,7 +68,7 @@ public class McpToolTest {
                 McpSchema.Tool.builder("web_search", SCHEMA).description("Searches the web").build());
 
         assertEquals("mcp:search:web_search", tool.getUID());
-        assertEquals("web_search", tool.getLabel(null));
+        assertEquals("search: web_search", tool.getLabel(null));
         assertEquals("Searches the web", tool.getDescription(null));
         assertEquals(Set.of("external", "mcp:search"), tool.getTags());
         assertEquals("search", tool.getServerId());
@@ -90,12 +90,43 @@ public class McpToolTest {
     public void usesTheTitleAsLabel() {
         ToolAnnotations annotations = ToolAnnotations.builder().title("Annotation title").build();
 
-        assertEquals("Tool title", new McpTool(connection,
+        assertEquals("search: Tool title", new McpTool(connection,
                 McpSchema.Tool.builder("web_search", SCHEMA).title("Tool title").annotations(annotations).build())
                 .getLabel(null));
-        assertEquals("Annotation title",
+        assertEquals("search: Annotation title",
                 new McpTool(connection, McpSchema.Tool.builder("web_search", SCHEMA).annotations(annotations).build())
                         .getLabel(null));
+    }
+
+    @Test
+    public void labelStartsWithTheServerId() {
+        assertEquals("search: Turn on the lights (home)", label("Turn on the lights (home)"));
+        assertEquals("search: " + "a".repeat(McpTool.MAX_TITLE_LENGTH), label("a".repeat(McpTool.MAX_TITLE_LENGTH)));
+        assertEquals("search: " + "a".repeat(McpTool.MAX_TITLE_LENGTH) + "...",
+                label("a".repeat(McpTool.MAX_TITLE_LENGTH) + " (home)" + "b".repeat(100_000)));
+        assertEquals("search: " + "a".repeat(McpTool.MAX_TITLE_LENGTH - 1) + "...",
+                label("a".repeat(McpTool.MAX_TITLE_LENGTH - 1) + "😀b"));
+    }
+
+    @Test
+    public void labelIsASingleLineOfShownCharacters() {
+        assertEquals("search: Lights (home) Should I run it",
+                label(" Lights (home)\r\n\n\tShould I run\u0000\u0007\u0085\u2028\u2029it\n"));
+        // Characters that change the text direction would also move the server id.
+        assertEquals("search: Lights )emoh(", label("Lights \u202E)emoh(\u2066\u200F"));
+        assertEquals("search: web_search", label("\u200B\n \u202E"));
+    }
+
+    @Test
+    public void limitsTheDescription() {
+        String limit = "d".repeat(McpTool.MAX_DESCRIPTION_LENGTH);
+
+        assertEquals(limit, description(limit));
+        assertEquals(limit + "\n[truncated]", description(limit + "more"));
+        assertEquals("d".repeat(McpTool.MAX_DESCRIPTION_LENGTH - 1) + "\n[truncated]",
+                description("d".repeat(McpTool.MAX_DESCRIPTION_LENGTH - 1) + "😀b"));
+        assertEquals("",
+                new McpTool(connection, McpSchema.Tool.builder("web_search", SCHEMA).build()).getDescription(null));
     }
 
     @Test
@@ -210,6 +241,16 @@ public class McpToolTest {
         McpTool tool = new McpTool(connection, McpSchema.Tool.builder("web_search", SCHEMA).build());
 
         assertEquals("found", tool.call(inputs, ToolContext.of(ToolCaller.anonymous(ToolSource.MODEL, null), null)));
+    }
+
+    private String label(String title) {
+        return new McpTool(connection, McpSchema.Tool.builder("web_search", SCHEMA).title(title).build())
+                .getLabel(null);
+    }
+
+    private String description(String description) {
+        return new McpTool(connection, McpSchema.Tool.builder("web_search", SCHEMA).description(description).build())
+                .getDescription(null);
     }
 
     private static McpServerConfig config(boolean shared, boolean alwaysConfirm) {

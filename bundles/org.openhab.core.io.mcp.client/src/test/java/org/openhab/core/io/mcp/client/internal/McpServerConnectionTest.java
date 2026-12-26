@@ -55,6 +55,7 @@ import io.modelcontextprotocol.spec.McpSchema;
 public class McpServerConnectionTest extends JavaTest {
 
     private static final long RETRY_DELAY = 1000;
+    private static final long REFRESH_INTERVAL = 5000;
 
     private record Task(Runnable runnable, long delay, boolean repeated, AtomicBoolean cancelled) {
     }
@@ -288,7 +289,80 @@ public class McpServerConnectionTest extends JavaTest {
 
         assertEquals(McpServerConnection.MAX_TOOL_PAGES, lastListedNames().size());
         assertEquals(1 + McpServerConnection.MAX_TOOL_PAGES, server.count("tools/list"));
+        assertEquals(REFRESH_INTERVAL, runNext());
+        assertEquals(1 + McpServerConnection.MAX_TOOL_PAGES, server.count("tools/list"));
         assertFalse(hasPendingTask());
+    }
+
+    @Test
+    public void listsChangedToolsOnlyOncePerRefreshInterval() {
+        McpServerConnection connection = connect();
+        runNext();
+
+        connection.toolsChanged();
+        connection.toolsChanged();
+        assertEquals(1, pendingTasks());
+        assertEquals(0, runNext());
+        assertEquals(2, server.count("tools/list"));
+
+        // The changes reported during the interval are listed once, when it ends.
+        server.setToolsList(cursor -> page(List.of(tool("echo"), tool("added")), null));
+        IntStream.range(0, 100).forEach(i -> connection.toolsChanged());
+        assertEquals(1, pendingTasks());
+        assertEquals(2, server.count("tools/list"));
+        assertEquals(REFRESH_INTERVAL, runNext());
+        assertEquals(3, server.count("tools/list"));
+        assertEquals(List.of("echo", "added"), lastListedNames());
+
+        // Without a change, the end of the interval lists nothing, and the next change is listed right away.
+        assertEquals(REFRESH_INTERVAL, runNext());
+        assertEquals(3, server.count("tools/list"));
+        assertFalse(hasPendingTask());
+        connection.toolsChanged();
+        assertEquals(0, runNext());
+        assertEquals(4, server.count("tools/list"));
+    }
+
+    @Test
+    public void lostConnectionDropsAReportedChange() {
+        McpServerConnection connection = connect();
+        runNext();
+        connection.toolsChanged();
+        runNext();
+        connection.toolsChanged();
+        Task intervalEnd = nextTask();
+        server.setDown(true);
+
+        ping();
+
+        assertTrue(intervalEnd.cancelled().get());
+        assertEquals(1, pendingTasks());
+        assertEquals(RETRY_DELAY, nextTask().delay());
+
+        // The new session lists the tools itself and starts without an interval.
+        server.setDown(false);
+        runNext();
+        long listings = server.count("tools/list");
+        intervalEnd.runnable().run();
+        assertEquals(listings, server.count("tools/list"));
+        assertFalse(hasPendingTask());
+        connection.toolsChanged();
+        assertEquals(0, runNext());
+        assertEquals(listings + 1, server.count("tools/list"));
+    }
+
+    @Test
+    public void truncatesTheErrorOfAToolCall() {
+        String limit = "e".repeat(McpTool.MAX_RESULT_LENGTH);
+        server.setToolCall(name -> new RpcError(-32000, "long".equals(name) ? limit + "more" : limit));
+        McpServerConnection connection = connect();
+        runNext();
+
+        ToolException exact = assertThrows(ToolException.class, () -> connection.callTool("exact", Map.of()));
+        ToolException tooLong = assertThrows(ToolException.class, () -> connection.callTool("long", Map.of()));
+
+        assertEquals(limit, exact.getMessage());
+        assertEquals(limit + "\n[truncated]", tooLong.getMessage());
     }
 
     @Test
@@ -353,11 +427,31 @@ public class McpServerConnectionTest extends JavaTest {
         assertThrows(ToolException.class, () -> connection.callTool("echo", Map.of()));
     }
 
+    @Test
+    public void disposeDropsAReportedChange() {
+        McpServerConnection connection = connect();
+        runNext();
+        connection.toolsChanged();
+        runNext();
+        connection.toolsChanged();
+        Task intervalEnd = nextTask();
+
+        connection.dispose();
+
+        assertTrue(tasks.stream().allMatch(task -> task.cancelled().get()));
+        int scheduled = tasks.size();
+        intervalEnd.runnable().run();
+        connection.toolsChanged();
+        assertEquals(scheduled, tasks.size());
+        assertEquals(2, server.count("tools/list"));
+        verify(listener, times(2)).toolsListed(any(), any());
+    }
+
     private McpServerConnection connect() {
         McpServerConfig config = new McpServerConfig("test", URI.create(server.url()), true, false, false, null, null,
                 null);
         McpServerConnection connection = new McpServerConnection(config, null, listener, scheduler, httpExecutor,
-                Duration.ofMinutes(1), Duration.ofMillis(RETRY_DELAY));
+                Duration.ofMinutes(1), Duration.ofMillis(RETRY_DELAY), Duration.ofMillis(REFRESH_INTERVAL));
         this.connection = connection;
         connection.start();
         return connection;
@@ -375,7 +469,11 @@ public class McpServerConnectionTest extends JavaTest {
     }
 
     private boolean hasPendingTask() {
-        return tasks.stream().anyMatch(task -> !task.repeated() && !task.cancelled().get());
+        return pendingTasks() > 0;
+    }
+
+    private long pendingTasks() {
+        return tasks.stream().filter(task -> !task.repeated() && !task.cancelled().get()).count();
     }
 
     private Task nextTask() {

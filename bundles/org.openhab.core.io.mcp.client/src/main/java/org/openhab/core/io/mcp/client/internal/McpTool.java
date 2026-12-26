@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -37,7 +38,8 @@ import io.modelcontextprotocol.spec.McpSchema.ToolAnnotations;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The {@link McpTool} is a {@link Tool} that calls a tool of an MCP server.
+ * The {@link McpTool} is a {@link Tool} that calls a tool of an MCP server. Its label starts with the id of the server,
+ * so users can tell which server a tool belongs to, whatever title the server gives it.
  *
  * @author Dan Cunningham - Initial contribution
  */
@@ -53,7 +55,16 @@ class McpTool implements Tool {
     /** The maximum length of the text returned by a tool call. */
     static final int MAX_RESULT_LENGTH = 32_000;
 
+    /** The maximum length of the description of a tool. */
+    static final int MAX_DESCRIPTION_LENGTH = 4_000;
+
+    /** The maximum length of the title or name of a tool in its label. */
+    static final int MAX_TITLE_LENGTH = 80;
+
     private static final String TRUNCATED = "\n[truncated]";
+    private static final String SHORTENED = "...";
+    // Line breaks and characters that are not shown themselves, such as those that change the text direction.
+    private static final Pattern NOT_SHOWN = Pattern.compile("[\\s\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]+");
 
     // A little longer than the request timeout of the client, so the client fails the call first.
     private static final Duration TIMEOUT = McpServerConnection.REQUEST_TIMEOUT.plusSeconds(5);
@@ -62,6 +73,7 @@ class McpTool implements Tool {
     private final McpSchema.Tool definition;
     private final String uid;
     private final String label;
+    private final String description;
     private final List<ToolInput> inputs;
     private final ToolEffect effect;
     private final boolean shared;
@@ -77,7 +89,9 @@ class McpTool implements Tool {
         this.connection = connection;
         this.definition = definition;
         this.uid = "mcp:" + connection.getId() + ":" + definition.name();
-        this.label = label(definition);
+        this.label = label(definition, connection.getId());
+        String description = definition.description();
+        this.description = description == null ? "" : cut(description, MAX_DESCRIPTION_LENGTH, TRUNCATED);
         this.inputs = ToolSchemas.fromJsonSchema(definition.inputSchema());
         McpServerConfig config = connection.getConfig();
         this.effect = config.alwaysConfirm() ? ToolEffect.RISKY : effect(definition.annotations());
@@ -115,8 +129,7 @@ class McpTool implements Tool {
 
     @Override
     public String getDescription(@Nullable Locale locale) {
-        String description = definition.description();
-        return description == null ? "" : description;
+        return description;
     }
 
     @Override
@@ -192,21 +205,38 @@ class McpTool implements Tool {
         return text;
     }
 
-    private static String truncate(String text) {
-        if (text.length() <= MAX_RESULT_LENGTH) {
-            return text;
-        }
-        int end = Character.isHighSurrogate(text.charAt(MAX_RESULT_LENGTH - 1)) ? MAX_RESULT_LENGTH - 1
-                : MAX_RESULT_LENGTH;
-        return text.substring(0, end) + TRUNCATED;
+    /**
+     * Truncates a text that is longer than {@value #MAX_RESULT_LENGTH} characters.
+     *
+     * @param text the text of a result or an error
+     * @return the text, truncated if needed
+     */
+    static String truncate(String text) {
+        return cut(text, MAX_RESULT_LENGTH, TRUNCATED);
     }
 
-    private static String label(McpSchema.Tool definition) {
-        String title = definition.title();
-        ToolAnnotations annotations = definition.annotations();
-        if ((title == null || title.isBlank()) && annotations != null) {
-            title = annotations.title();
+    private static String cut(String text, int maxLength, String mark) {
+        if (text.length() <= maxLength) {
+            return text;
         }
-        return title == null || title.isBlank() ? definition.name() : title;
+        int end = Character.isHighSurrogate(text.charAt(maxLength - 1)) ? maxLength - 1 : maxLength;
+        return text.substring(0, end) + mark;
+    }
+
+    private static String label(McpSchema.Tool definition, String serverId) {
+        String title = singleLine(definition.title());
+        ToolAnnotations annotations = definition.annotations();
+        if (title.isEmpty() && annotations != null) {
+            title = singleLine(annotations.title());
+        }
+        if (title.isEmpty()) {
+            title = singleLine(definition.name());
+        }
+        // The server id comes first, where the title cannot hide or replace it.
+        return serverId + ": " + cut(title, MAX_TITLE_LENGTH, SHORTENED);
+    }
+
+    private static String singleLine(@Nullable String text) {
+        return text == null ? "" : NOT_SHOWN.matcher(text).replaceAll(" ").strip();
     }
 }

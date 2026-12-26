@@ -398,7 +398,8 @@ public class McpClientServiceTest extends JavaTest {
         waitForAssert(() -> assertEquals(Set.of("mcp:search:echo", "mcp:search:fail"), uids()));
         McpServerConfig config = new McpServerConfig("search", URI.create(url()), true, false, false, null, null, null);
         McpServerConnection disposed = new McpServerConnection(config, null, service,
-                mock(ScheduledExecutorService.class), Runnable::run, Duration.ofMinutes(1), Duration.ofSeconds(1));
+                mock(ScheduledExecutorService.class), Runnable::run, Duration.ofMinutes(1), Duration.ofSeconds(1),
+                Duration.ofSeconds(1));
         disposed.dispose();
 
         service.toolsListed(disposed, List.of(McpSchema.Tool.builder("late", SCHEMA).build()));
@@ -820,7 +821,7 @@ public class McpClientServiceTest extends JavaTest {
 
     private McpClientService createService() {
         McpClientService service = new McpClientService(storageService, oauthFactory, httpClient, Clock.systemUTC(),
-                Duration.ofMillis(200), Duration.ofMillis(100));
+                Duration.ofMillis(200), Duration.ofMillis(100), Duration.ofMillis(100));
         service.activate(Map.of());
         return service;
     }

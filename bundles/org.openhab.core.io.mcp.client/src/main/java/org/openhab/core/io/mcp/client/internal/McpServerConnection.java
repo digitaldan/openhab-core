@@ -25,7 +25,6 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -60,7 +59,8 @@ import tools.jackson.databind.json.JsonMapper;
  * The {@link McpServerConnection} connects to an MCP server over Streamable HTTP and reports its tools to a
  * {@link Listener}. It lists the tools again when the server says they changed or when the client had to start a new
  * session, pings the server to find out when it is gone, and reconnects with an increasing delay. At most
- * {@value #MAX_TOOLS} tools are taken from a server.
+ * {@value #MAX_TOOLS} tools are taken from a server. A server that keeps saying that its tools changed has them listed
+ * only once per refresh interval.
  * <p>
  * It sends the access token of the configuration or, without one, the OAuth access token of the server. When the
  * server refuses an OAuth token, the token is refreshed and the request sent once more. A server that still refuses,
@@ -137,10 +137,10 @@ class McpServerConnection {
     private final Executor httpExecutor;
     private final Duration pingInterval;
     private final Duration retryDelay;
+    private final Duration refreshInterval;
 
     // Connecting, listing tools and pinging hold this lock, so tool lists reach the listener in order.
     private final Object workLock = new Object();
-    private final AtomicBoolean refreshPending = new AtomicBoolean();
     // Guarded by the work lock.
     private final Set<String> invalidToolNames = new HashSet<>();
     private boolean toolLimitLogged;
@@ -149,6 +149,10 @@ class McpServerConnection {
     private @Nullable InitializeResult initializeResult;
     private @Nullable ScheduledFuture<?> job;
     private @Nullable ScheduledFuture<?> listJob;
+    // Set from the time a change of the tools is reported until the refresh interval after its listing has ended.
+    private @Nullable ScheduledFuture<?> refreshJob;
+    // Whether the server reported a change that has not been listed yet.
+    private boolean changePending;
     // Failed attempts since the tools were last listed.
     private int failures;
     private boolean listed;
@@ -168,9 +172,11 @@ class McpServerConnection {
      * @param httpExecutor the executor of the HTTP client
      * @param pingInterval the time between pings
      * @param retryDelay the delay before the first retry, doubled after each failure
+     * @param refreshInterval the minimum time between listing the tools because the server says they changed
      */
     McpServerConnection(McpServerConfig config, McpOAuth.@Nullable Tokens tokens, Listener listener,
-            ScheduledExecutorService scheduler, Executor httpExecutor, Duration pingInterval, Duration retryDelay) {
+            ScheduledExecutorService scheduler, Executor httpExecutor, Duration pingInterval, Duration retryDelay,
+            Duration refreshInterval) {
         this.config = config;
         this.tokens = config.token() == null ? tokens : null;
         this.listener = listener;
@@ -178,6 +184,7 @@ class McpServerConnection {
         this.httpExecutor = httpExecutor;
         this.pingInterval = pingInterval;
         this.retryDelay = retryDelay;
+        this.refreshInterval = refreshInterval;
     }
 
     /**
@@ -245,6 +252,7 @@ class McpServerConnection {
             disposed = true;
             cancelJob(true);
             cancelListJob(true);
+            cancelRefreshJob(true);
             client = this.client;
             this.client = null;
         }
@@ -270,8 +278,8 @@ class McpServerConnection {
             return client.callTool(CallToolRequest.builder(name).arguments(arguments).build());
         } catch (McpError e) {
             String message = e.getMessage();
-            throw new ToolException(
-                    message == null || message.isBlank() ? "The MCP server returned an error." : message, e);
+            throw new ToolException(message == null || message.isBlank() ? "The MCP server returned an error."
+                    : McpTool.truncate(message), e);
         } catch (RuntimeException e) {
             logger.debug("Calling tool '{}' of MCP server '{}' failed", name, getId(), e);
             McpHttpClientTransportAuthorizationException refusal = refusal(e);
@@ -344,12 +352,44 @@ class McpServerConnection {
 
     private void refreshTools() {
         synchronized (workLock) {
-            // Cleared only now, so notifications that arrive while this task waits for the lock add no more tasks.
-            refreshPending.set(false);
             McpSyncClient client = currentClient();
             if (client != null) {
                 listTools(client);
             }
+        }
+    }
+
+    /**
+     * Called when the server says that its tools changed. The tools are listed right away, unless they were already
+     * listed for a change within the refresh interval. They are then listed once when the interval ends.
+     */
+    synchronized void toolsChanged() {
+        if (disposed) {
+            return;
+        }
+        changePending = true;
+        if (refreshJob == null) {
+            refreshJob = scheduler.schedule(this::refreshChangedTools, 0, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    // Runs when a change is reported outside of the refresh interval, and whenever the interval ends.
+    private void refreshChangedTools() {
+        synchronized (workLock) {
+            McpSyncClient client;
+            synchronized (this) {
+                client = this.client;
+                if (client == null || !changePending) {
+                    refreshJob = null;
+                    changePending = false;
+                    return;
+                }
+                changePending = false;
+                // Only this task schedules the next one, so at most one waits for the lock while a listing takes long.
+                refreshJob = scheduler.schedule(this::refreshChangedTools, refreshInterval.toMillis(),
+                        TimeUnit.MILLISECONDS);
+            }
+            listTools(client);
         }
     }
 
@@ -525,6 +565,7 @@ class McpServerConnection {
             // The caller may be the ping or list job itself, which must not interrupt its own thread.
             cancelJob(false);
             cancelListJob(false);
+            cancelRefreshJob(false);
         }
         // Closing sends a request to end the session, which the SDK logs as a warning when the server is down.
         if (!isConnectFailure(e)) {
@@ -664,10 +705,13 @@ class McpServerConnection {
         }
     }
 
-    private void toolsChanged() {
-        if (refreshPending.compareAndSet(false, true)) {
-            scheduler.execute(this::refreshTools);
+    private void cancelRefreshJob(boolean interrupt) {
+        ScheduledFuture<?> refreshJob = this.refreshJob;
+        if (refreshJob != null) {
+            refreshJob.cancel(interrupt);
+            this.refreshJob = null;
         }
+        changePending = false;
     }
 
     private McpSyncClient createClient() {

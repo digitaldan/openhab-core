@@ -113,6 +113,7 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
     private static final String THREAD_POOL_NAME = "mcp-client";
     private static final Duration PING_INTERVAL = Duration.ofMinutes(1);
     private static final Duration RETRY_DELAY = Duration.ofSeconds(5);
+    private static final Duration REFRESH_INTERVAL = Duration.ofSeconds(5);
 
     private final Logger logger = LoggerFactory.getLogger(McpClientService.class);
 
@@ -122,6 +123,7 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
     private final McpOAuth oauth;
     private final Duration pingInterval;
     private final Duration retryDelay;
+    private final Duration refreshInterval;
 
     // Guarded by this object.
     private final Map<String, McpServerConnection> connections = new HashMap<>();
@@ -132,18 +134,19 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
     public McpClientService(@Reference StorageService storageService, @Reference OAuthFactory oauthFactory,
             @Reference HttpClientFactory httpClientFactory, Map<String, Object> config) {
         this(storageService, oauthFactory, httpClientFactory.getCommonHttpClient(), Clock.systemUTC(), PING_INTERVAL,
-                RETRY_DELAY);
+                RETRY_DELAY, REFRESH_INTERVAL);
         activate(config);
     }
 
     McpClientService(StorageService storageService, OAuthFactory oauthFactory, HttpClient httpClient, Clock clock,
-            Duration pingInterval, Duration retryDelay) {
+            Duration pingInterval, Duration retryDelay, Duration refreshInterval) {
         ClassLoader classLoader = McpClientService.class.getClassLoader();
         this.servers = storageService.getStorage(SERVER_STORAGE, classLoader);
         this.oauth = new McpOAuth(oauthFactory, new McpOAuthDiscovery(httpClient),
                 storageService.getStorage(OAUTH_STORAGE, classLoader), clock);
         this.pingInterval = pingInterval;
         this.retryDelay = retryDelay;
+        this.refreshInterval = refreshInterval;
     }
 
     synchronized void activate(Map<String, Object> config) {
@@ -399,7 +402,7 @@ public class McpClientService extends AbstractProvider<Tool> implements ToolProv
                     + "other than this machine", config.id());
         }
         McpServerConnection connection = new McpServerConnection(config, oauth.tokens(config.id()), this, scheduler,
-                httpExecutor, pingInterval, retryDelay);
+                httpExecutor, pingInterval, retryDelay, refreshInterval);
         connections.put(config.id(), connection);
         connection.start();
     }
