@@ -15,6 +15,7 @@ package org.openhab.core.model.script.internal.engine.action;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.audio.AudioManager;
+import org.openhab.core.auth.UserRegistry;
 import org.openhab.core.model.script.actions.Voice;
 import org.openhab.core.model.script.engine.action.ActionService;
 import org.openhab.core.voice.VoiceManager;
@@ -33,11 +34,14 @@ public class VoiceActionService implements ActionService {
 
     public static @Nullable VoiceManager voiceManager;
     public static @Nullable AudioManager audioManager;
+    public static @Nullable UserRegistry userRegistry;
 
     @Activate
-    public VoiceActionService(final @Reference VoiceManager voiceManager, final @Reference AudioManager audioManager) {
+    public VoiceActionService(final @Reference VoiceManager voiceManager, final @Reference AudioManager audioManager,
+            final @Reference UserRegistry userRegistry) {
         VoiceActionService.voiceManager = voiceManager;
         VoiceActionService.audioManager = audioManager;
+        VoiceActionService.userRegistry = userRegistry;
     }
 
     @Override
