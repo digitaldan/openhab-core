@@ -37,6 +37,8 @@ import org.junit.jupiter.api.Test;
 import org.openhab.core.audio.AudioDialogProvider;
 import org.openhab.core.audio.AudioManager;
 import org.openhab.core.audio.AudioSource;
+import org.openhab.core.auth.Authentication;
+import org.openhab.core.auth.Role;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.ServiceRegistration;
 
@@ -47,6 +49,8 @@ import org.osgi.framework.ServiceRegistration;
  */
 @NonNullByDefault
 public class PCMWebSocketConnectionTest {
+
+    private static final Authentication LOGIN = new Authentication("alice", Role.USER);
     private static final String INITIALIZE = "{\"cmd\":\"INITIALIZE\",\"args\":{\"id\":\"ui-1\",\"startDialog\":true}}";
 
     private final List<String> events = new ArrayList<>();
@@ -139,7 +143,7 @@ public class PCMWebSocketConnectionTest {
         Session session = mock(Session.class);
         PCMWebSocketConnection connection = connect(session);
         Session otherSession = mock(Session.class);
-        PCMWebSocketConnection otherConnection = new PCMWebSocketConnection(adapter, executor);
+        PCMWebSocketConnection otherConnection = new PCMWebSocketConnection(adapter, executor, LOGIN);
         otherConnection.onWebSocketOpen(otherSession);
         otherConnection.onWebSocketText(INITIALIZE.replace("ui-1", "ui-2"));
 
@@ -191,7 +195,7 @@ public class PCMWebSocketConnectionTest {
     }
 
     private PCMWebSocketConnection connect(Session session) {
-        PCMWebSocketConnection connection = new PCMWebSocketConnection(adapter, executor);
+        PCMWebSocketConnection connection = new PCMWebSocketConnection(adapter, executor, LOGIN);
         connection.onWebSocketOpen(session);
         connection.onWebSocketText(INITIALIZE);
         return connection;

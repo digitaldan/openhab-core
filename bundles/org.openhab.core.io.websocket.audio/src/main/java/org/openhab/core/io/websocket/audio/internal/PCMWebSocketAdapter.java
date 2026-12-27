@@ -15,6 +15,7 @@ package org.openhab.core.io.websocket.audio.internal;
 import static java.nio.ByteBuffer.wrap;
 
 import java.nio.charset.StandardCharsets;
+import java.security.Principal;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -22,6 +23,7 @@ import java.util.Set;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -30,6 +32,8 @@ import org.eclipse.jetty.ee10.websocket.server.JettyServerUpgradeResponse;
 import org.eclipse.jetty.websocket.api.Callback;
 import org.openhab.core.audio.AudioDialogProvider;
 import org.openhab.core.audio.AudioManager;
+import org.openhab.core.auth.Authentication;
+import org.openhab.core.auth.Role;
 import org.openhab.core.common.ThreadPoolManager;
 import org.openhab.core.io.websocket.WebSocketAdapter;
 import org.osgi.framework.BundleContext;
@@ -116,7 +120,13 @@ public class PCMWebSocketAdapter implements WebSocketAdapter {
         // Removes compression which can cause audio streams to fail
         servletUpgradeResponse.setExtensions(servletUpgradeResponse.getExtensions().stream()
                 .filter(extension -> !COMPRESSION_EXTENSION.equals(extension.getName())).toList());
-        return new PCMWebSocketConnection(this, executor);
+        return new PCMWebSocketConnection(this, executor, authentication(securityContext));
+    }
+
+    static Authentication authentication(SecurityContext securityContext) {
+        Principal principal = securityContext.getUserPrincipal();
+        String[] roles = Stream.of(Role.ADMIN, Role.USER).filter(securityContext::isUserInRole).toArray(String[]::new);
+        return new Authentication(principal != null ? principal.getName() : "", roles);
     }
 
     @Deactivate

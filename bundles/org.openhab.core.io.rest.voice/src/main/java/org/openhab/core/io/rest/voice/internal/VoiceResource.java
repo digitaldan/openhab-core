@@ -12,10 +12,17 @@
  */
 package org.openhab.core.io.rest.voice.internal;
 
+import java.security.Principal;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -23,6 +30,7 @@ import org.openhab.core.audio.AudioManager;
 import org.openhab.core.audio.AudioSink;
 import org.openhab.core.audio.AudioSource;
 import org.openhab.core.auth.Role;
+import org.openhab.core.auth.UserRegistry;
 import org.openhab.core.io.rest.JSONResponse;
 import org.openhab.core.io.rest.LocaleService;
 import org.openhab.core.io.rest.RESTConstants;
@@ -32,7 +40,9 @@ import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolRegistry;
 import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.VoiceManager;
+import org.openhab.core.voice.dialog.DialogContext;
 import org.openhab.core.voice.dialog.trigger.ks.KSService;
+import org.openhab.core.voice.security.AudioSourceUsers;
 import org.openhab.core.voice.stt.STTService;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationArguments;
@@ -56,6 +66,7 @@ import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.security.RolesAllowed;
 import jakarta.ws.rs.Consumes;
@@ -64,14 +75,17 @@ import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.HeaderParam;
 import jakarta.ws.rs.POST;
+import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
+import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.Response.Status;
+import jakarta.ws.rs.core.SecurityContext;
 
 /**
  * This class acts as a REST resource for voice features.
@@ -100,6 +114,8 @@ public class VoiceResource implements RESTResource {
     private final VoiceManager voiceManager;
     private final ConversationManager conversationManager;
     private final ToolRegistry toolRegistry;
+    private final AudioSourceUsers audioSourceUsers;
+    private final UserRegistry userRegistry;
 
     @Activate
     public VoiceResource( //
@@ -107,12 +123,86 @@ public class VoiceResource implements RESTResource {
             final @Reference AudioManager audioManager, //
             final @Reference VoiceManager voiceManager, //
             final @Reference ConversationManager conversationManager, //
-            final @Reference ToolRegistry toolRegistry) {
+            final @Reference ToolRegistry toolRegistry, //
+            final @Reference AudioSourceUsers audioSourceUsers, //
+            final @Reference UserRegistry userRegistry) {
         this.localeService = localeService;
         this.audioManager = audioManager;
         this.voiceManager = voiceManager;
         this.conversationManager = conversationManager;
         this.toolRegistry = toolRegistry;
+        this.audioSourceUsers = audioSourceUsers;
+        this.userRegistry = userRegistry;
+    }
+
+    @GET
+    @Path("/audiosources/users")
+    @RolesAllowed({ Role.ADMIN })
+    @Produces(MediaType.APPLICATION_JSON)
+    @Operation(operationId = "getAudioSourceUsers", summary = "Get the users assigned to audio sources and the users that can be assigned. Audio sources that use the login of their device are left out.", security = {
+            @SecurityRequirement(name = "oauth2", scopes = { "admin" }) }, responses = {
+                    @ApiResponse(responseCode = "200", description = "OK", content = @Content(schema = @Schema(implementation = AudioSourceUsersDTO.class))) })
+    public Response getAudioSourceUsers(
+            @HeaderParam(HttpHeaders.ACCEPT_LANGUAGE) @Parameter(description = "language") @Nullable String language) {
+        Locale locale = localeService.getLocale(language);
+        Map<String, String> assigned = new TreeMap<>(audioSourceUsers.getAssignedUsers());
+        AudioSourceUsersDTO dto = new AudioSourceUsersDTO();
+        dto.sources = new ArrayList<>();
+        for (AudioSource source : audioManager.getAllSources()) {
+            String username = assigned.remove(source.getId());
+            if (source.getAuthentication() == null) {
+                dto.sources.add(sourceDTO(source.getId(), source.getLabel(locale), username, true));
+            }
+        }
+        assigned.forEach((id, username) -> dto.sources.add(sourceDTO(id, null, username, false)));
+        dto.users = userRegistry.getAll().stream().map(user -> {
+            AudioSourceUsersDTO.UserDTO userDTO = new AudioSourceUsersDTO.UserDTO();
+            userDTO.name = user.getName();
+            Set<String> roles = user.getRoles();
+            // missing in a users file edited by hand
+            userDTO.admin = roles != null && roles.contains(Role.ADMIN);
+            return userDTO;
+        }).sorted(Comparator.comparing(user -> user.name)).toList();
+        return Response.ok(dto).build();
+    }
+
+    private static AudioSourceUsersDTO.SourceDTO sourceDTO(String id, @Nullable String label, @Nullable String username,
+            boolean available) {
+        AudioSourceUsersDTO.SourceDTO dto = new AudioSourceUsersDTO.SourceDTO();
+        dto.id = id;
+        dto.label = label != null ? label : id;
+        dto.user = username;
+        dto.available = available;
+        return dto;
+    }
+
+    @PUT
+    @Path("/audiosources/{id}/user")
+    @RolesAllowed({ Role.ADMIN })
+    @Consumes(MediaType.TEXT_PLAIN)
+    @Operation(operationId = "setAudioSourceUser", summary = "Assign a user to an audio source. What is said to it is then done as this user.", security = {
+            @SecurityRequirement(name = "oauth2", scopes = { "admin" }) }, responses = {
+                    @ApiResponse(responseCode = "200", description = "OK"),
+                    @ApiResponse(responseCode = "400", description = "The user does not exist, or the audio source uses the login of its device") })
+    public Response setAudioSourceUser(@PathParam("id") @Parameter(description = "audio source ID") String id,
+            @Parameter(description = "username", required = true) String username) {
+        try {
+            audioSourceUsers.assignUser(id, username.trim());
+            return Response.ok(null, MediaType.TEXT_PLAIN).build();
+        } catch (IllegalArgumentException e) {
+            return JSONResponse.createErrorResponse(Status.BAD_REQUEST, e.getMessage());
+        }
+    }
+
+    @DELETE
+    @Path("/audiosources/{id}/user")
+    @RolesAllowed({ Role.ADMIN })
+    @Operation(operationId = "removeAudioSourceUser", summary = "Remove the user assigned to an audio source.", security = {
+            @SecurityRequirement(name = "oauth2", scopes = { "admin" }) }, responses = {
+                    @ApiResponse(responseCode = "200", description = "OK") })
+    public Response removeAudioSourceUser(@PathParam("id") @Parameter(description = "audio source ID") String id) {
+        audioSourceUsers.removeUser(id);
+        return Response.ok(null, MediaType.TEXT_PLAIN).build();
     }
 
     @GET
@@ -209,14 +299,15 @@ public class VoiceResource implements RESTResource {
             @DefaultValue("*") @QueryParam("llmTools") @Parameter(description = "Comma separated list of llm-tool ids; absent or * wildcard for all tools the user may use, empty for none") @Nullable List<String> llmToolIds,
             @QueryParam("locationItem") @Parameter(description = "Location item id to contextualize the command") @Nullable String locationItem,
             @Parameter(description = "text to interpret", required = true) String text,
-            @PathParam("ids") @Parameter(description = "comma separated list of interpreter ids") String ids) {
+            @PathParam("ids") @Parameter(description = "comma separated list of interpreter ids") String ids,
+            @Context SecurityContext securityContext) {
         if (voiceManager.getHLIsByIds(ids).isEmpty()) {
             return JSONResponse.createErrorResponse(Status.NOT_FOUND, "No interpreter found");
         }
 
         final Locale locale = localeService.getLocale(language);
         InterpretationArguments args = new InterpretationArguments(ids, Objects.requireNonNullElse(conversationId, ""),
-                llmToolIds == null ? "*" : String.join(",", llmToolIds), locationItem, locale);
+                llmToolIds == null ? "*" : String.join(",", llmToolIds), locationItem, locale, caller(securityContext));
         try {
             String answer = voiceManager.interpret(text, args);
             return Response.ok(answer, MediaType.TEXT_PLAIN).build();
@@ -240,14 +331,15 @@ public class VoiceResource implements RESTResource {
                     + "; if absent or blank, the conversation is not persisted") @Nullable String conversationId,
             @DefaultValue("*") @QueryParam("llmTools") @Parameter(description = "Comma separated list of llm-tool ids; absent or * wildcard for all tools the user may use, empty for none") @Nullable List<String> llmToolIds,
             @QueryParam("locationItem") @Parameter(description = "Location item id to contextualize the command") @Nullable String locationItem,
-            @Parameter(description = "text to interpret", required = true) String text) {
+            @Parameter(description = "text to interpret", required = true) String text,
+            @Context SecurityContext securityContext) {
         final Locale locale = localeService.getLocale(language);
         if (voiceManager.getDefaultHLIs().isEmpty()) {
             return JSONResponse.createErrorResponse(Status.NOT_FOUND, "No interpreter found");
         }
 
         InterpretationArguments args = new InterpretationArguments("", Objects.requireNonNullElse(conversationId, ""),
-                llmToolIds == null ? "*" : String.join(",", llmToolIds), locationItem, locale);
+                llmToolIds == null ? "*" : String.join(",", llmToolIds), locationItem, locale, caller(securityContext));
         try {
             String answer = voiceManager.interpret(text, args);
             return Response.ok(answer, MediaType.TEXT_PLAIN).build();
@@ -266,7 +358,8 @@ public class VoiceResource implements RESTResource {
             @ApiResponse(responseCode = "404", description = "No human language interpreter was found.") })
     public Response interpret(
             @HeaderParam(HttpHeaders.ACCEPT_LANGUAGE) @Parameter(description = "language") @Nullable String language,
-            @Parameter(description = "interpretation request", required = true) @Nullable InterpretationRequestDTO request) {
+            @Parameter(description = "interpretation request", required = true) @Nullable InterpretationRequestDTO request,
+            @Context SecurityContext securityContext) {
         String text = request != null ? request.text() : null;
         if (request == null || text == null || text.isBlank()) {
             return JSONResponse.createErrorResponse(Status.BAD_REQUEST, "Text must not be blank");
@@ -294,7 +387,8 @@ public class VoiceResource implements RESTResource {
                 : null;
         InterpretationArguments args = new InterpretationArguments(hliIds,
                 Objects.requireNonNullElse(request.conversationId(), ""),
-                llmTools == null ? "*" : String.join(",", llmTools), request.locationItem(), locale);
+                llmTools == null ? "*" : String.join(",", llmTools), request.locationItem(), locale,
+                caller(securityContext));
         try {
             String answer = voiceManager.interpret(text, args);
             return Response.ok(answer, MediaType.TEXT_PLAIN).build();
@@ -309,9 +403,10 @@ public class VoiceResource implements RESTResource {
     @Operation(operationId = "getLLMTools", summary = "Get the list of the LLM tools the user may use.", responses = {
             @ApiResponse(responseCode = "200", description = "OK", content = @Content(array = @ArraySchema(schema = @Schema(implementation = LLMToolDTO.class)))) })
     public Response getLLMTools(
-            @HeaderParam(HttpHeaders.ACCEPT_LANGUAGE) @Parameter(description = "language") @Nullable String language) {
+            @HeaderParam(HttpHeaders.ACCEPT_LANGUAGE) @Parameter(description = "language") @Nullable String language,
+            @Context SecurityContext securityContext) {
         final Locale locale = localeService.getLocale(language);
-        List<LLMToolDTO> dtos = toolRegistry.getTools(ToolCaller.anonymous(ToolSource.MODEL, null), Set.of()).stream()
+        List<LLMToolDTO> dtos = toolRegistry.getTools(caller(securityContext), Set.of()).stream()
                 .map(tool -> LLMToolMapper.map(tool, locale)).toList();
         return Response.ok(dtos).build();
     }
@@ -365,6 +460,7 @@ public class VoiceResource implements RESTResource {
     @Operation(operationId = "startDialog", summary = "Start dialog processing for a given audio source.", responses = {
             @ApiResponse(responseCode = "200", description = "OK"),
             @ApiResponse(responseCode = "404", description = "One of the given ids is wrong."),
+            @ApiResponse(responseCode = "403", description = "What is said to the audio source is done as another user."),
             @ApiResponse(responseCode = "400", description = "Services are missing or language is not supported by services or dialog processing is already started for the audio source.") })
     public Response startDialog(
             @HeaderParam(HttpHeaders.ACCEPT_LANGUAGE) @Parameter(description = "language") @Nullable String language,
@@ -376,7 +472,8 @@ public class VoiceResource implements RESTResource {
             @QueryParam("hliIds") @Parameter(description = "comma separated list of interpreter IDs") @Nullable String hliIds,
             @QueryParam("sinkId") @Parameter(description = "audio sink ID") @Nullable String sinkId,
             @QueryParam("keyword") @Parameter(description = "keyword") @Nullable String keyword,
-            @QueryParam("listeningItem") @Parameter(description = "listening item") @Nullable String listeningItem) {
+            @QueryParam("listeningItem") @Parameter(description = "listening item") @Nullable String listeningItem,
+            @Context SecurityContext securityContext) {
         var dialogContextBuilder = voiceManager.getDialogContextBuilder();
         if (sourceId != null) {
             AudioSource source = audioManager.getSource(sourceId);
@@ -434,7 +531,11 @@ public class VoiceResource implements RESTResource {
             dialogContextBuilder.withKeyword(keyword);
         }
         try {
-            voiceManager.startDialog(dialogContextBuilder.withLocale(localeService.getLocale(language)).build());
+            DialogContext dialogContext = dialogContextBuilder.withLocale(localeService.getLocale(language)).build();
+            if (!mayListen(securityContext, dialogContext.source())) {
+                return JSONResponse.createErrorResponse(Status.FORBIDDEN, "Access denied");
+            }
+            voiceManager.startDialog(dialogContext);
             return Response.ok(null, MediaType.TEXT_PLAIN).build();
         } catch (IllegalStateException e) {
             return JSONResponse.createErrorResponse(Status.BAD_REQUEST, e.getMessage());
@@ -471,6 +572,7 @@ public class VoiceResource implements RESTResource {
     @Operation(operationId = "listenAndAnswer", summary = "Executes a simple dialog sequence without keyword spotting for a given audio source.", responses = {
             @ApiResponse(responseCode = "200", description = "OK"),
             @ApiResponse(responseCode = "404", description = "One of the given ids is wrong."),
+            @ApiResponse(responseCode = "403", description = "What is said to the audio source is done as another user."),
             @ApiResponse(responseCode = "400", description = "Services are missing or language is not supported by services or dialog processing is already started for the audio source.") })
     public Response listenAndAnswer(
             @HeaderParam(HttpHeaders.ACCEPT_LANGUAGE) @Parameter(description = "language") @Nullable String language,
@@ -480,7 +582,8 @@ public class VoiceResource implements RESTResource {
             @QueryParam("voiceId") @Parameter(description = "voice ID") @Nullable String voiceId,
             @QueryParam("hliIds") @Parameter(description = "interpreter IDs") @Nullable List<String> hliIds,
             @QueryParam("sinkId") @Parameter(description = "audio sink ID") @Nullable String sinkId,
-            @QueryParam("listeningItem") @Parameter(description = "listening item") @Nullable String listeningItem) {
+            @QueryParam("listeningItem") @Parameter(description = "listening item") @Nullable String listeningItem,
+            @Context SecurityContext securityContext) {
         var dialogContextBuilder = voiceManager.getDialogContextBuilder();
         if (sourceId != null) {
             AudioSource source = audioManager.getSource(sourceId);
@@ -525,11 +628,32 @@ public class VoiceResource implements RESTResource {
             dialogContextBuilder.withSink(sink);
         }
         try {
-            voiceManager.listenAndAnswer(dialogContextBuilder.withLocale(localeService.getLocale(language)).build());
+            DialogContext dialogContext = dialogContextBuilder.withLocale(localeService.getLocale(language)).build();
+            if (!mayListen(securityContext, dialogContext.source())) {
+                return JSONResponse.createErrorResponse(Status.FORBIDDEN, "Access denied");
+            }
+            voiceManager.listenAndAnswer(dialogContext);
             return Response.ok(null, MediaType.TEXT_PLAIN).build();
         } catch (IllegalStateException e) {
             return JSONResponse.createErrorResponse(Status.BAD_REQUEST, e.getMessage());
         }
+    }
+
+    /**
+     * What is said to an audio source is done as the user of the source, so only that user and administrators may make
+     * it listen. Anyone may if it has no user.
+     */
+    private boolean mayListen(SecurityContext securityContext, AudioSource source) {
+        ToolCaller caller = caller(securityContext);
+        String sourceUser = audioSourceUsers.getCaller(source).user();
+        return caller.isAdmin() || sourceUser == null || sourceUser.equals(caller.user());
+    }
+
+    private static ToolCaller caller(SecurityContext securityContext) {
+        Principal principal = securityContext.getUserPrincipal();
+        Set<String> roles = Stream.of(Role.ADMIN, Role.USER).filter(securityContext::isUserInRole)
+                .collect(Collectors.toSet());
+        return new ToolCaller(ToolSource.MODEL, principal != null ? principal.getName() : null, roles, null);
     }
 
     private @Nullable Voice getVoice(String id) {

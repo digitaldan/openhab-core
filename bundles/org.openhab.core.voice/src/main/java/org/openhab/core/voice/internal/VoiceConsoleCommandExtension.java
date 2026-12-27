@@ -25,6 +25,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.MissingResourceException;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -33,6 +34,7 @@ import org.openhab.core.OpenHAB;
 import org.openhab.core.audio.AudioException;
 import org.openhab.core.audio.AudioManager;
 import org.openhab.core.audio.FileAudioStream;
+import org.openhab.core.auth.Role;
 import org.openhab.core.i18n.LocaleProvider;
 import org.openhab.core.io.console.Console;
 import org.openhab.core.io.console.extensions.AbstractConsoleCommandExtension;
@@ -95,7 +97,9 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
     private static final String SUBCMD_LLM_TOOLS = "llmtools";
     private static final String PARAM_LLM_TOOLS = "llm-tools";
     private static final String PARAM_TOOLS = "tools";
-    private static final ToolCaller CONSOLE_CALLER = ToolCaller.anonymous(ToolSource.MODEL, "console");
+    // only administrators can use the console
+    private static final ToolCaller CONSOLE_CALLER = new ToolCaller(ToolSource.MODEL, null, Set.of(Role.ADMIN),
+            "console");
     private static final String SUBCMD_ITEMS = "items";
     private static final String SUBCMD_CONVERSATION = "conversation";
     private static final String SUBCMD_CONVERSATION_REMOVE = "conversationremove";
