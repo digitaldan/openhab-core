@@ -15,6 +15,7 @@ package org.openhab.core.voice.security;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.items.Item;
+import org.openhab.core.tool.ToolCaller;
 
 /**
  * Defines a utility service to resolve the permission for an item for Human Language Interpreters.
@@ -33,6 +34,9 @@ import org.openhab.core.items.Item;
  * <li>Group members: As a command sent to a group is forwarded to all of its members, a group that would be
  * {@link ItemPermission#READ_WRITE} according to the rules above is only {@link ItemPermission#READ_ONLY} if any of its
  * (nested) members is not {@link ItemPermission#READ_WRITE}.</li>
+ * <li>Groups with a function: As the state of such a group is calculated from the states of its members, the group is
+ * {@link ItemPermission#NO_ACCESS} if any of its (nested) members is. This does not change what its members
+ * inherit.</li>
  * </ul>
  *
  * @author Florian Hotze - Initial contribution
@@ -68,6 +72,31 @@ public interface ItemPermissionResolver {
      * @return the item permission
      */
     ItemPermission getPermission(Item item);
+
+    /**
+     * Returns the {@link ItemPermission} for an item and a caller. Callers with full access, see
+     * {@link org.openhab.core.tool.ToolPermissions}, can use all items.
+     *
+     * @param item the item to check
+     * @param caller the caller
+     * @return the item permission
+     * @since 5.4.0
+     */
+    default ItemPermission getPermission(Item item, ToolCaller caller) {
+        return getPermission(item);
+    }
+
+    /**
+     * Returns whether an item is accessible for a caller, see {@link #getPermission(Item, ToolCaller)}.
+     *
+     * @param item the item to check
+     * @param caller the caller
+     * @return true if the item is accessible, false otherwise
+     * @since 5.4.0
+     */
+    default boolean isAccessible(Item item, ToolCaller caller) {
+        return getPermission(item, caller) != ItemPermission.NO_ACCESS;
+    }
 
     /**
      * Returns whether an item is accessible for {@link org.openhab.core.voice.text.HumanLanguageInterpreter}s.
