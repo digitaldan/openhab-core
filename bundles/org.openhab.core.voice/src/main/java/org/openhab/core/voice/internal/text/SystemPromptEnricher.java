@@ -12,6 +12,7 @@
  */
 package org.openhab.core.voice.internal.text;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
@@ -22,11 +23,11 @@ import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.items.MetadataRegistry;
 import org.openhab.core.semantics.SemanticTags;
+import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.voice.internal.VoiceServiceResolver;
-import org.openhab.core.voice.internal.text.interpreter.llm.FindItemsLLMTool;
 import org.openhab.core.voice.security.ItemPermissionResolver;
 import org.openhab.core.voice.text.interpreter.llm.LLMItemSerializer;
-import org.openhab.core.voice.text.interpreter.llm.LLMTool;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
@@ -40,6 +41,9 @@ import org.osgi.service.component.annotations.Reference;
 @Component(service = SystemPromptEnricher.class)
 @NonNullByDefault
 public class SystemPromptEnricher {
+
+    /** The UID of the find items tool in the {@code org.openhab.core.tool.standard} bundle. */
+    static final String FIND_ITEMS_TOOL_UID = "item-find";
 
     private final ItemRegistry itemRegistry;
     private final MetadataRegistry metadataRegistry;
@@ -58,55 +62,64 @@ public class SystemPromptEnricher {
     }
 
     /**
-     * The system prompt to pass to the LLM and the tools to offer with it.
-     *
-     * @param systemPrompt the enriched system prompt, or the original base system prompt if nothing was added
-     * @param tools the tools to offer
-     */
-    public record EnrichedPrompt(@Nullable String systemPrompt, Collection<LLMTool> tools) {
-    }
-
-    /**
-     * Enriches the base system prompt with additional context, e.g., accessible items and their semantics, and picks
-     * the LLM tools to go with it.
+     * Enriches the base system prompt with additional context, e.g., accessible items and their semantics.
      * <p>
-     * If the prompt is limited to the semantic model and the {@link FindItemsLLMTool} is available, only the
+     * If the prompt is limited to the semantic model and the find items tool is available, only the
      * locations, equipment and points get listed, and the LLM is told to search for anything else. Otherwise every
-     * accessible item is listed and the {@link FindItemsLLMTool} is left out.
+     * accessible item is listed.
      * <p>
      * If item context is added, the LLM is also told not to infer the response language from it and to fall back to the
      * language of the locale if the language of the user's request is unclear.
      *
      * @param baseSystemPrompt the base system prompt
-     * @param tools the requested tools
+     * @param tools the tools offered to the LLM
      * @param locale the locale to use
-     * @return the enriched system prompt and the tools to offer with it
+     * @param locationItem the name of the location item the request comes from, or {@code null} if unknown
+     * @param caller the caller, as only the items it may access are listed
+     * @return the enriched system prompt, or the original base system prompt if nothing was added
      */
-    public EnrichedPrompt enrich(@Nullable String baseSystemPrompt, Collection<LLMTool> tools,
-            @Nullable Locale locale) {
+    public @Nullable String enrich(@Nullable String baseSystemPrompt, Collection<Tool> tools, @Nullable Locale locale,
+            @Nullable String locationItem, ToolCaller caller) {
         boolean semanticOnly = voiceServiceResolver.getConfiguration().isPromptLimitedToSemanticModel()
                 && tools.stream().anyMatch(SystemPromptEnricher::isFindItemsTool);
-        List<Item> promptItems = itemRegistry.getItems().stream().filter(itemPermissionResolver::isAccessible)
+        List<Item> promptItems = itemRegistry.getItems().stream()
+                .filter(item -> itemPermissionResolver.isAccessible(item, caller))
                 .filter(item -> !semanticOnly || SemanticTags.getSemanticType(item) != null).toList();
-        Collection<LLMTool> offeredTools = semanticOnly ? tools
-                : tools.stream().filter(tool -> !isFindItemsTool(tool)).toList();
 
         String serializedItems = LLMItemSerializer.serialize(promptItems, metadataRegistry, locale);
         String itemsSection = serializedItems.isEmpty() ? "" : "Available items:\n" + serializedItems;
         if (semanticOnly) {
             String hint = "Only items in the semantic model are listed. If the user refers to a device that is not "
-                    + "listed, use the \"" + FindItemsLLMTool.ID
+                    + "listed, use the \"" + FIND_ITEMS_TOOL_UID
                     + "\" tool to search for it before saying it doesn't exist.";
             itemsSection = itemsSection.isEmpty() ? hint : hint + "\n\n" + itemsSection;
         }
-        if (itemsSection.isEmpty()) {
-            return new EnrichedPrompt(baseSystemPrompt, offeredTools);
+        String locationSection = locationSection(locationItem, caller);
+        if (itemsSection.isEmpty() && locationSection == null) {
+            return baseSystemPrompt;
         }
-        itemsSection = itemsSection.trim() + "\n\n" + createLanguageGuidance(locale);
 
-        return new EnrichedPrompt(baseSystemPrompt != null && !baseSystemPrompt.isBlank()
-                ? baseSystemPrompt.trim() + "\n\n" + itemsSection
-                : itemsSection, offeredTools);
+        List<String> sections = new ArrayList<>();
+        if (baseSystemPrompt != null && !baseSystemPrompt.isBlank()) {
+            sections.add(baseSystemPrompt.trim());
+        }
+        if (locationSection != null) {
+            sections.add(locationSection);
+        }
+        if (!itemsSection.isEmpty()) {
+            sections.add(itemsSection.trim() + "\n\n" + createLanguageGuidance(locale));
+        }
+        return String.join("\n\n", sections);
+    }
+
+    private @Nullable String locationSection(@Nullable String locationItem, ToolCaller caller) {
+        if (locationItem == null || locationItem.isBlank()) {
+            return null;
+        }
+        Item item = itemRegistry.get(locationItem);
+        String label = item != null && itemPermissionResolver.isAccessible(item, caller) ? item.getLabel() : null;
+        return "The request comes from the location " + (label == null || label.isBlank() ? "item " + locationItem
+                : "\"" + label + "\" (item " + locationItem + ")") + ".";
     }
 
     /**
@@ -119,7 +132,7 @@ public class SystemPromptEnricher {
         return language.isBlank() ? guidance : guidance + " If unclear, use " + language + ".";
     }
 
-    private static boolean isFindItemsTool(LLMTool tool) {
-        return FindItemsLLMTool.ID.equals(tool.getUID());
+    private static boolean isFindItemsTool(Tool tool) {
+        return FIND_ITEMS_TOOL_UID.equals(tool.getUID());
     }
 }

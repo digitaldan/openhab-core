@@ -26,6 +26,7 @@ import java.util.Dictionary;
 import java.util.Hashtable;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -42,17 +43,23 @@ import org.openhab.core.i18n.TranslationProvider;
 import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.library.items.SwitchItem;
 import org.openhab.core.test.java.JavaOSGiTest;
+import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolAccess;
+import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolContext;
+import org.openhab.core.tool.ToolInput;
+import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.VoiceManager;
 import org.openhab.core.voice.dialog.DialogContext;
 import org.openhab.core.voice.dialog.DialogRegistration;
 import org.openhab.core.voice.dialog.trigger.ks.KSServiceStub;
-import org.openhab.core.voice.internal.text.interpreter.llm.FindItemsLLMTool;
 import org.openhab.core.voice.stt.STTServiceStub;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.HumanLanguageInterpreterStub;
 import org.openhab.core.voice.text.InterpretationArguments;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
+import org.openhab.core.voice.text.InterpreterReply;
 import org.openhab.core.voice.text.UnrecoverableInterpretationException;
 import org.openhab.core.voice.text.conversation.ConversationRole;
 import org.openhab.core.voice.tts.TTSServiceStub;
@@ -79,6 +86,7 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
     private static final String CONFIG_DEFAULT_TTS = "defaultTTS";
     private static final String CONFIG_KEYWORD = "keyword";
     private static final String CONFIG_LANGUAGE = "language";
+    private static final String FIND_ITEMS_TOOL_UID = "item-find";
 
     private @NonNullByDefault({}) VoiceManagerImpl voiceManager;
     private @NonNullByDefault({}) AudioManager audioManager;
@@ -263,6 +271,21 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
     }
 
     @Test
+    public void refusedCallerDoesNotCreateConversation() {
+        hliStub = new HumanLanguageInterpreterStub();
+        registerService(hliStub);
+        ToolCaller deletedUser = new ToolCaller(ToolSource.MODEL, "deleted", Set.of(), null);
+
+        assertThrows(InterpretationException.class, () -> voiceManager.interpret("hello",
+                new InterpretationArguments(hliStub.getId(), "refused", "", "", null, deletedUser)));
+
+        var conversationManager = getService(org.openhab.core.voice.text.conversation.ConversationManager.class);
+        assertNotNull(conversationManager, "ConversationManager service should be available");
+        assertNull(conversationManager.getConversation("refused", false));
+        assertThat(hliStub.getQuestion(), is(""));
+    }
+
+    @Test
     public void interpretTooLongConversationIdDoesNotCreateConversation() throws InterpretationException {
         hliStub = new HumanLanguageInterpreterStub();
         registerService(hliStub);
@@ -280,6 +303,29 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
         voiceManager.interpret("hello", new InterpretationArguments(hliStub.getId(), maxLengthId, "", "", null));
         assertNotNull(conversationManager.getConversation(maxLengthId, false));
         conversationManager.removeConversation(maxLengthId);
+    }
+
+    @Test
+    public void interpretLetsTheUserReplyOnlyInASavedConversation() throws InterpretationException {
+        List<Boolean> canReply = new ArrayList<>();
+        hliStub = new HumanLanguageInterpreterStub() {
+            @Override
+            public InterpreterReply interpret(Locale locale, InterpreterContext interpreterContext)
+                    throws InterpretationException {
+                canReply.add(interpreterContext.canReply());
+                return super.interpret(locale, interpreterContext);
+            }
+        };
+        registerService(hliStub, HumanLanguageInterpreter.class.getName());
+
+        voiceManager.interpret("unlock the door", new InterpretationArguments(hliStub.getId(), "", "", "", null));
+        voiceManager.interpret("unlock the door",
+                new InterpretationArguments(hliStub.getId(), "can-reply", "", "", null));
+
+        assertThat(canReply, is(List.of(false, true)));
+        var conversationManager = getService(org.openhab.core.voice.text.conversation.ConversationManager.class);
+        assertNotNull(conversationManager);
+        conversationManager.removeConversation("can-reply");
     }
 
     @Test
@@ -851,10 +897,10 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
             }
 
             @Override
-            public String interpret(Locale locale, InterpreterContext interpreterContext)
+            public InterpreterReply interpret(Locale locale, InterpreterContext interpreterContext)
                     throws InterpretationException {
                 capturedPrompt[0] = interpreterContext.systemPrompt();
-                return "Interpreted Context";
+                return InterpreterReply.answer("Interpreted Context");
             }
 
             @Override
@@ -904,7 +950,7 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
     }
 
     @Test
-    public void testPromptListsOnlySemanticItemsAndOffersFindItems() throws Exception {
+    public void testPromptListsOnlySemanticItemsIfConfigured() throws Exception {
         ItemRegistry itemRegistry = getService(ItemRegistry.class);
         assertNotNull(itemRegistry);
 
@@ -931,12 +977,12 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
             }
 
             @Override
-            public String interpret(Locale locale, InterpreterContext interpreterContext)
+            public InterpreterReply interpret(Locale locale, InterpreterContext interpreterContext)
                     throws InterpretationException {
                 capturedPrompt[0] = interpreterContext.systemPrompt();
                 capturedTools.clear();
                 interpreterContext.tools().forEach(tool -> capturedTools.add(tool.getUID()));
-                return "Interpreted Context";
+                return InterpreterReply.answer("Interpreted Context");
             }
 
             @Override
@@ -959,6 +1005,8 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
             itemRegistry.add(semanticItem);
             itemRegistry.add(helperItem);
             registerService(customHli);
+            registerService(new ToolStub(FIND_ITEMS_TOOL_UID));
+            registerService(new ToolStub("get-date-time"));
             ConfigurationAdmin configAdmin = super.getService(ConfigurationAdmin.class);
             Configuration configuration = configAdmin.getConfiguration(VoiceConfigurationConstants.CONFIGURATION_PID);
 
@@ -974,8 +1022,8 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
                 assertNotNull(capturedPrompt[0]);
                 assertTrue(capturedPrompt[0].contains("SemanticLamp"));
                 assertFalse(capturedPrompt[0].contains("HelperSwitch"));
-                assertTrue(capturedPrompt[0].contains(FindItemsLLMTool.ID));
-                assertTrue(capturedTools.contains(FindItemsLLMTool.ID));
+                assertTrue(capturedPrompt[0].contains(FIND_ITEMS_TOOL_UID));
+                assertTrue(capturedTools.contains(FIND_ITEMS_TOOL_UID));
             });
 
             config.put(VoiceConfigurationConstants.CONFIG_PROMPT_ITEMS, VoiceConfigurationConstants.PROMPT_ITEMS_ALL);
@@ -985,9 +1033,8 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
                 interpretWithAllTools();
                 assertTrue(capturedPrompt[0].contains("SemanticLamp"));
                 assertTrue(capturedPrompt[0].contains("HelperSwitch"));
-                assertFalse(capturedPrompt[0].contains(FindItemsLLMTool.ID));
-                assertFalse(capturedTools.contains(FindItemsLLMTool.ID));
-                assertFalse(capturedTools.isEmpty());
+                assertFalse(capturedPrompt[0].contains(FIND_ITEMS_TOOL_UID));
+                assertTrue(capturedTools.contains(FIND_ITEMS_TOOL_UID));
             });
         } finally {
             itemRegistry.remove("SemanticLamp");
@@ -1020,6 +1067,39 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
             voiceManager.interpret("hello", new InterpretationArguments("promptHli", "", "*", "", null));
         } catch (InterpretationException e) {
             throw new AssertionError(e);
+        }
+    }
+
+    private record ToolStub(String uid) implements Tool {
+
+        @Override
+        public ToolAccess getAccess() {
+            return ToolAccess.LIMITED;
+        }
+
+        @Override
+        public String getUID() {
+            return uid;
+        }
+
+        @Override
+        public String getLabel(@Nullable Locale locale) {
+            return uid;
+        }
+
+        @Override
+        public String getDescription(@Nullable Locale locale) {
+            return uid;
+        }
+
+        @Override
+        public List<ToolInput> getInputs(@Nullable Locale locale) {
+            return List.of();
+        }
+
+        @Override
+        public String call(Map<String, Object> inputs, ToolContext context) {
+            return uid;
         }
     }
 }

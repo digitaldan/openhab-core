@@ -15,6 +15,7 @@ package org.openhab.core.io.rest.voice.internal;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -27,6 +28,9 @@ import org.openhab.core.io.rest.LocaleService;
 import org.openhab.core.io.rest.RESTConstants;
 import org.openhab.core.io.rest.RESTResource;
 import org.openhab.core.library.types.PercentType;
+import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolRegistry;
+import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.VoiceManager;
 import org.openhab.core.voice.dialog.trigger.ks.KSService;
 import org.openhab.core.voice.stt.STTService;
@@ -35,8 +39,6 @@ import org.openhab.core.voice.text.InterpretationArguments;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationManager;
-import org.openhab.core.voice.text.interpreter.llm.LLMTool;
-import org.openhab.core.voice.text.interpreter.llm.LLMToolRegistry;
 import org.openhab.core.voice.tts.TTSService;
 import org.openhab.core.voice.tts.Voice;
 import org.osgi.service.component.annotations.Activate;
@@ -97,7 +99,7 @@ public class VoiceResource implements RESTResource {
     private final AudioManager audioManager;
     private final VoiceManager voiceManager;
     private final ConversationManager conversationManager;
-    private final LLMToolRegistry llmToolRegistry;
+    private final ToolRegistry toolRegistry;
 
     @Activate
     public VoiceResource( //
@@ -105,12 +107,12 @@ public class VoiceResource implements RESTResource {
             final @Reference AudioManager audioManager, //
             final @Reference VoiceManager voiceManager, //
             final @Reference ConversationManager conversationManager, //
-            final @Reference LLMToolRegistry llmToolRegistry) {
+            final @Reference ToolRegistry toolRegistry) {
         this.localeService = localeService;
         this.audioManager = audioManager;
         this.voiceManager = voiceManager;
         this.conversationManager = conversationManager;
-        this.llmToolRegistry = llmToolRegistry;
+        this.toolRegistry = toolRegistry;
     }
 
     @GET
@@ -204,7 +206,7 @@ public class VoiceResource implements RESTResource {
             @QueryParam("conversation") @Parameter(description = "Conversation id, if not blank it must match "
                     + ConversationManager.CONVERSATION_ID_REGEX
                     + "; if absent or blank, the conversation is not persisted") @Nullable String conversationId,
-            @DefaultValue("*") @QueryParam("llmTools") @Parameter(description = "Comma separated list of llm-tool ids or * wildcard") @Nullable List<String> llmToolIds,
+            @DefaultValue("*") @QueryParam("llmTools") @Parameter(description = "Comma separated list of llm-tool ids; absent or * wildcard for all tools the user may use, empty for none") @Nullable List<String> llmToolIds,
             @QueryParam("locationItem") @Parameter(description = "Location item id to contextualize the command") @Nullable String locationItem,
             @Parameter(description = "text to interpret", required = true) String text,
             @PathParam("ids") @Parameter(description = "comma separated list of interpreter ids") String ids) {
@@ -236,7 +238,7 @@ public class VoiceResource implements RESTResource {
             @QueryParam("conversation") @Parameter(description = "Conversation id, if not blank it must match "
                     + ConversationManager.CONVERSATION_ID_REGEX
                     + "; if absent or blank, the conversation is not persisted") @Nullable String conversationId,
-            @DefaultValue("*") @QueryParam("llmTools") @Parameter(description = "Comma separated list of llm-tool ids or * wildcard") @Nullable List<String> llmToolIds,
+            @DefaultValue("*") @QueryParam("llmTools") @Parameter(description = "Comma separated list of llm-tool ids; absent or * wildcard for all tools the user may use, empty for none") @Nullable List<String> llmToolIds,
             @QueryParam("locationItem") @Parameter(description = "Location item id to contextualize the command") @Nullable String locationItem,
             @Parameter(description = "text to interpret", required = true) String text) {
         final Locale locale = localeService.getLocale(language);
@@ -292,8 +294,7 @@ public class VoiceResource implements RESTResource {
                 : null;
         InterpretationArguments args = new InterpretationArguments(hliIds,
                 Objects.requireNonNullElse(request.conversationId(), ""),
-                llmTools == null || llmTools.isEmpty() ? "*" : String.join(",", llmTools), request.locationItem(),
-                locale);
+                llmTools == null ? "*" : String.join(",", llmTools), request.locationItem(), locale);
         try {
             String answer = voiceManager.interpret(text, args);
             return Response.ok(answer, MediaType.TEXT_PLAIN).build();
@@ -305,14 +306,13 @@ public class VoiceResource implements RESTResource {
     @GET
     @Path("/llmtools")
     @Produces(MediaType.APPLICATION_JSON)
-    @Operation(operationId = "getLLMTools", summary = "Get the list of all LLM tools.", responses = {
+    @Operation(operationId = "getLLMTools", summary = "Get the list of the LLM tools the user may use.", responses = {
             @ApiResponse(responseCode = "200", description = "OK", content = @Content(array = @ArraySchema(schema = @Schema(implementation = LLMToolDTO.class)))) })
     public Response getLLMTools(
             @HeaderParam(HttpHeaders.ACCEPT_LANGUAGE) @Parameter(description = "language") @Nullable String language) {
         final Locale locale = localeService.getLocale(language);
-        List<LLMToolDTO> dtos = llmToolRegistry.getAll().stream()
-                .sorted(java.util.Comparator.comparing(LLMTool::getUID)).map(tool -> LLMToolMapper.map(tool, locale))
-                .toList();
+        List<LLMToolDTO> dtos = toolRegistry.getTools(ToolCaller.anonymous(ToolSource.MODEL, null), Set.of()).stream()
+                .map(tool -> LLMToolMapper.map(tool, locale)).toList();
         return Response.ok(dtos).build();
     }
 

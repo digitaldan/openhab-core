@@ -32,7 +32,6 @@ import org.openhab.core.voice.dialog.trigger.ks.KSException;
 import org.openhab.core.voice.dialog.trigger.ks.KSListener;
 import org.openhab.core.voice.dialog.trigger.ks.KSService;
 import org.openhab.core.voice.dialog.trigger.ks.KSServiceHandle;
-import org.openhab.core.voice.text.interpreter.llm.LLMToolRegistry;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
@@ -48,12 +47,10 @@ import org.osgi.service.component.annotations.Reference;
 @NonNullByDefault
 public class AudioDialogProviderImpl implements AudioDialogProvider {
     private final VoiceManager voiceManager;
-    private final LLMToolRegistry llmToolRegistry;
 
     @Activate
-    public AudioDialogProviderImpl(@Reference VoiceManager voiceManager, @Reference LLMToolRegistry llmToolRegistry) {
+    public AudioDialogProviderImpl(@Reference VoiceManager voiceManager) {
         this.voiceManager = voiceManager;
-        this.llmToolRegistry = llmToolRegistry;
     }
 
     @Override
@@ -73,7 +70,6 @@ public class AudioDialogProviderImpl implements AudioDialogProvider {
                         .withLocationItem(locationItem) //
                         .withListeningItem(listeningItem) //
                         .withDT(dt) //
-                        .withLLMTools(llmToolRegistry.getAll()) //
                         .build() //
         );
         if (triggerHandle == null) {

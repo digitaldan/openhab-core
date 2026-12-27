@@ -17,22 +17,23 @@ import java.io.Serial;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 
 /**
- * Thrown when an {@link LLMTool} invocation encounters an unrecoverable error
- * (e.g., security or permission restrictions, read-only Item, safety interlock).
+ * An exception thrown when a {@link ChatModel} cannot be reached or returns an error. The request is then passed on to
+ * the next interpreter.
  *
- * @author Florian Hotze - Initial contribution
+ * @author Dan Cunningham - Initial contribution
+ * @since 5.4.0
  */
 @NonNullByDefault
-public class UnrecoverableLLMToolException extends LLMToolException {
+public class ChatModelException extends Exception {
 
     @Serial
     private static final long serialVersionUID = 1L;
 
-    public UnrecoverableLLMToolException(String message) {
+    public ChatModelException(String message) {
         super(message);
     }
 
-    public UnrecoverableLLMToolException(String message, Throwable cause) {
+    public ChatModelException(String message, Throwable cause) {
         super(message, cause);
     }
 }

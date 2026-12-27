@@ -67,6 +67,7 @@ import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.PercentType;
 import org.openhab.core.library.types.StringType;
 import org.openhab.core.library.types.UpDownType;
+import org.openhab.core.tool.Tool;
 import org.openhab.core.tool.ToolPermissions;
 import org.openhab.core.types.CommandDescription;
 import org.openhab.core.types.CommandOption;
@@ -74,7 +75,6 @@ import org.openhab.core.types.State;
 import org.openhab.core.voice.VoiceManager;
 import org.openhab.core.voice.internal.VoiceConfigurationConstants;
 import org.openhab.core.voice.internal.security.ItemPermissionResolverImpl;
-import org.openhab.core.voice.internal.text.interpreter.llm.ItemCommandLLMTool;
 import org.openhab.core.voice.security.ItemPermission;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
@@ -82,8 +82,7 @@ import org.openhab.core.voice.text.UnrecoverableInterpretationException;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationException;
 import org.openhab.core.voice.text.conversation.ConversationRole;
-import org.openhab.core.voice.text.interpreter.llm.LLMTool;
-import org.openhab.core.voice.text.interpreter.llm.LLMToolCall;
+import org.openhab.core.voice.text.conversation.ToolCall;
 
 /**
  * Test the standard interpreter
@@ -101,7 +100,7 @@ public class StandardInterpreterTest {
     private @Mock @NonNullByDefault({}) MetadataRegistry metadataRegistryMock;
     private @NonNullByDefault({}) ItemPermissionResolverImpl itemPermissionResolver;
     private @NonNullByDefault({}) StandardInterpreter standardInterpreter;
-    private @NonNullByDefault({}) List<LLMTool> llmTools;
+    private @NonNullByDefault({}) List<Tool> tools;
 
     private static final String OK_RESPONSE = "Ok.";
 
@@ -113,9 +112,9 @@ public class StandardInterpreterTest {
         standardInterpreter = new StandardInterpreter(eventPublisherMock, itemRegistryMock, metadataRegistryMock,
                 itemPermissionResolver);
 
-        LLMTool itemCommandTool = mock(LLMTool.class);
-        lenient().when(itemCommandTool.getUID()).thenReturn(ItemCommandLLMTool.ID);
-        llmTools = List.of(itemCommandTool);
+        Tool itemCommandTool = mock(Tool.class);
+        lenient().when(itemCommandTool.getUID()).thenReturn(StandardInterpreter.ITEM_COMMAND_TOOL_UID);
+        tools = List.of(itemCommandTool);
     }
 
     @AfterEach
@@ -197,16 +196,16 @@ public class StandardInterpreterTest {
         // Match light1 by location context kitchen
         Conversation conversation1 = new Conversation("c1");
         conversation1.addMessage(ConversationRole.USER, "turn on light");
-        InterpreterContext context1 = new InterpreterContext(conversation1, llmTools, "kitchen", null);
-        assertEquals(OK_RESPONSE, standardInterpreter.interpret(Locale.ENGLISH, context1));
+        InterpreterContext context1 = new InterpreterContext(conversation1, tools, "kitchen", null);
+        assertEquals(OK_RESPONSE, standardInterpreter.interpret(Locale.ENGLISH, context1).text());
         verify(eventPublisherMock, times(1)).post(ItemEventFactory.createCommandEvent("light1", OnOffType.ON, any()));
 
         reset(eventPublisherMock);
         // Match light2 by location context livingRoom
         Conversation conversation2 = new Conversation("c2");
         conversation2.addMessage(ConversationRole.USER, "turn on light");
-        InterpreterContext context2 = new InterpreterContext(conversation2, llmTools, "livingRoom", null);
-        assertEquals(OK_RESPONSE, standardInterpreter.interpret(Locale.ENGLISH, context2));
+        InterpreterContext context2 = new InterpreterContext(conversation2, tools, "livingRoom", null);
+        assertEquals(OK_RESPONSE, standardInterpreter.interpret(Locale.ENGLISH, context2).text());
         verify(eventPublisherMock, times(1)).post(ItemEventFactory.createCommandEvent("light2", OnOffType.ON, any()));
     }
 
@@ -832,18 +831,18 @@ public class StandardInterpreterTest {
         Conversation conversation = new Conversation("c_state");
         conversation.addMessage(ConversationRole.USER, "turn on light");
         assertEquals(ConversationRole.USER, conversation.getMessages().getFirst().role());
-        InterpreterContext context = new InterpreterContext(conversation, llmTools, null, null);
+        InterpreterContext context = new InterpreterContext(conversation, tools, null, null);
 
-        assertEquals(OK_RESPONSE, standardInterpreter.interpret(Locale.ENGLISH, context));
+        assertEquals(OK_RESPONSE, standardInterpreter.interpret(Locale.ENGLISH, context).text());
         verify(eventPublisherMock, times(1))
                 .post(ItemEventFactory.createCommandEvent("light", OnOffType.ON, VoiceManager.VOICE_SOURCE));
         assertEquals(4, conversation.getMessages().size());
 
         assertEquals(ConversationRole.TOOL_CALL, conversation.getMessages().get(1).role());
-        LLMToolCall toolCall1 = LLMToolCall.fromJson(conversation.getMessages().get(1).content());
-        assertEquals("item-send-command", toolCall1.tool);
-        assertEquals("light", toolCall1.params.get("itemName"));
-        assertEquals("ON", toolCall1.params.get("command"));
+        ToolCall toolCall1 = ToolCall.fromJson(conversation.getMessages().get(1).content());
+        assertEquals("item-send-command", toolCall1.tool());
+        assertEquals("light", toolCall1.params().get("itemName"));
+        assertEquals("ON", toolCall1.params().get("command"));
 
         assertEquals(ConversationRole.TOOL_RETURN, conversation.getMessages().get(2).role());
 
@@ -862,9 +861,9 @@ public class StandardInterpreterTest {
 
         Conversation conversation = new Conversation("c_state");
         conversation.addMessage(ConversationRole.USER, "turn on light");
-        InterpreterContext context = new InterpreterContext(conversation, llmTools, null, null);
+        InterpreterContext context = new InterpreterContext(conversation, tools, null, null);
 
-        String result = standardInterpreter.interpret(Locale.ENGLISH, context);
+        String result = standardInterpreter.interpret(Locale.ENGLISH, context).text();
         assertEquals(stateAlreadySingleMessage(Locale.ENGLISH, "ON"), result);
         verify(eventPublisherMock, never()).post(any());
         assertEquals(2, conversation.getMessages().size());

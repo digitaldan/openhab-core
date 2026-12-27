@@ -25,6 +25,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.common.ThreadPoolManager;
+import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.dialog.DialogContext;
 import org.openhab.core.voice.dialog.trigger.DTErrorEvent;
 import org.openhab.core.voice.dialog.trigger.DTEvent;
@@ -45,6 +47,7 @@ import org.openhab.core.voice.stt.STTListener;
 import org.openhab.core.voice.stt.SpeechRecognitionErrorEvent;
 import org.openhab.core.voice.stt.SpeechRecognitionEvent;
 import org.openhab.core.voice.text.InterpretationException;
+import org.openhab.core.voice.text.InterpreterReply;
 import org.openhab.core.voice.tts.TTSException;
 import org.openhab.core.voice.tts.Voice;
 import org.slf4j.Logger;
@@ -100,9 +103,9 @@ import org.slf4j.LoggerFactory;
  * </pre>
  * 
  * With follow-up listening, a persistent dialog listens again once the answer has played, unless the command
- * couldn't be interpreted, and stops when nothing is heard or the follow-up limit is reached. The trigger is ignored
- * while the answer plays, and
- * starts a new interaction during a follow-up.
+ * couldn't be interpreted, and stops when nothing is heard or the follow-up limit is reached. If the answer is a
+ * question to the user, it also listens again without follow-up listening, and the reply doesn't count as a follow-up.
+ * The trigger is ignored while the answer plays, and starts a new interaction during a follow-up.
  * <p>
  * Any active state transitions immediately to {@link DialogState#IDLE} upon calling {@link #stop()}.
  *
@@ -118,6 +121,7 @@ import org.slf4j.LoggerFactory;
  * @author Florian Hotze - Refactor into pure state machine
  * @author Dan Cunningham - Start speech recognition where the keyword ended
  * @author Dan Cunningham - Listen for a follow-up command after answering
+ * @author Dan Cunningham - Listen for the reply to a question
  */
 @NonNullByDefault
 public class DialogProcessor {
@@ -137,6 +141,8 @@ public class DialogProcessor {
     static final long MAX_ANSWER_PLAYBACK_SECONDS = 60;
     // for sources that send no audio, which would otherwise hold the dialog group
     static final long MAX_FOLLOW_UP_SECONDS = 30;
+    // so an interpreter that keeps asking can't hold the dialog open on background talk
+    static final int MAX_QUESTIONS = 5;
 
     private final Logger logger = LoggerFactory.getLogger(DialogProcessor.class);
 
@@ -203,14 +209,17 @@ public class DialogProcessor {
         private final AtomicBoolean terminalHandled = new AtomicBoolean(false);
         // follow-ups since the trigger, 0 for the dialog the trigger started
         private final int followUps;
+        // questions the user was asked since the trigger
+        private final int questions;
         private volatile @Nullable ScheduledFuture<?> timeout;
 
-        RecognitionSession(int followUps) {
+        RecognitionSession(int followUps, int questions) {
             this.followUps = followUps;
+            this.questions = questions;
         }
 
         boolean isFollowUp() {
-            return followUps > 0;
+            return followUps > 0 || questions > 0;
         }
 
         void invalidate() {
@@ -270,14 +279,18 @@ public class DialogProcessor {
                         }
                         eventListener.onBeforeDialogInterpretation(dialogContext);
 
-                        String answer;
+                        InterpreterReply reply;
                         boolean interpreted = true;
+                        // a one-shot dialog gets a new conversation for each command, unless it uses a saved one
+                        boolean canReply = triggerStarted || !dialogContext.conversation().getId().isBlank();
                         try {
-                            answer = interpretationService.interpret(question, dialogContext.hlis(),
-                                    dialogContext.conversation(), dialogContext.llmTools(), dialogContext.locale(),
-                                    dialogContext.locationItem(), dialogContext.systemPrompt());
+                            reply = interpretationService.interpret(question, dialogContext.hlis(),
+                                    dialogContext.conversation(), dialogContext.toolIds(), dialogContext.locale(),
+                                    dialogContext.locationItem(), dialogContext.systemPrompt(),
+                                    ToolCaller.anonymous(ToolSource.MODEL, dialogContext.source().getId()), canReply);
                         } catch (InterpretationException e) {
-                            answer = e.getMessage() != null ? e.getMessage() : "Unexpected error";
+                            String message = e.getMessage();
+                            reply = InterpreterReply.answer(message != null ? message : "Unexpected error");
                             interpreted = false;
                         }
 
@@ -285,13 +298,21 @@ public class DialogProcessor {
                             logger.debug("Recognition session was cancelled during interpretation, discarding result");
                             return;
                         }
+                        RecognitionSession next = null;
                         // so background talk doesn't keep the follow-up going
-                        if (interpreted && triggerStarted && eventListener.shouldListenForFollowUp(dialogContext)
-                                && hasFollowUpLeft(followUps)) {
-                            sayThenListenForFollowUp(this, answer);
+                        if (interpreted && triggerStarted) {
+                            if (reply.expectsAnswer() && questions < MAX_QUESTIONS) {
+                                next = new RecognitionSession(followUps, questions + 1);
+                            } else if (eventListener.shouldListenForFollowUp(dialogContext)
+                                    && hasFollowUpLeft(followUps)) {
+                                next = new RecognitionSession(followUps + 1, questions);
+                            }
+                        }
+                        if (next != null) {
+                            sayThenListen(this, reply.text(), next);
                             followUp = true;
                         } else {
-                            say(answer);
+                            say(reply.text());
                         }
                     } finally {
                         if (!followUp) {
@@ -436,7 +457,7 @@ public class DialogProcessor {
             return;
         }
         groupAcquired.set(true);
-        RecognitionSession session = new RecognitionSession(0);
+        RecognitionSession session = new RecognitionSession(0, 0);
         synchronized (stateLock) {
             if (stopped) {
                 session.invalidate();
@@ -581,10 +602,9 @@ public class DialogProcessor {
     }
 
     /**
-     * Speaks the answer, then listens for a follow-up once it has played. Keeps the dialog group until the follow-up
-     * ends.
+     * Speaks the answer, then listens again once it has played. Keeps the dialog group until the next session ends.
      */
-    private void sayThenListenForFollowUp(RecognitionSession session, @Nullable String answer) {
+    private void sayThenListen(RecognitionSession session, String answer, RecognitionSession next) {
         session.setTimeout(scheduleOnDialogExecutor(() -> {
             logger.debug("Not listening for a follow-up, the answer didn't finish playing within {}s",
                     MAX_ANSWER_PLAYBACK_SECONDS);
@@ -602,7 +622,7 @@ public class DialogProcessor {
                 logger.debug("Not listening for a follow-up, playing the answer failed: {}", error.getMessage());
                 finishDialog(session);
             } else {
-                listenForFollowUp(session);
+                listenForFollowUp(session, next);
             }
         }, dialogExecutor);
     }
@@ -654,8 +674,7 @@ public class DialogProcessor {
         }
     }
 
-    private void listenForFollowUp(RecognitionSession previous) {
-        RecognitionSession session = new RecognitionSession(previous.followUps + 1);
+    private void listenForFollowUp(RecognitionSession previous, RecognitionSession session) {
         synchronized (stateLock) {
             if (stopped || !previous.equals(currentSession) || previous.isCancelled()) {
                 return;

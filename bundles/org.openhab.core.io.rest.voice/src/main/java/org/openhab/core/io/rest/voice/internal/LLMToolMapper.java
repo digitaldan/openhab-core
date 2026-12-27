@@ -16,10 +16,10 @@ import java.util.Locale;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
-import org.openhab.core.voice.text.interpreter.llm.LLMTool;
+import org.openhab.core.tool.Tool;
 
 /**
- * Mapper class that maps {@link LLMTool} instances to their respective DTOs.
+ * Mapper class that maps {@link Tool} instances to their respective DTOs.
  *
  * @author Florian Hotze - Initial contribution
  */
@@ -27,14 +27,14 @@ import org.openhab.core.voice.text.interpreter.llm.LLMTool;
 public class LLMToolMapper {
 
     /**
-     * Maps a {@link LLMTool} to a {@link LLMToolDTO}.
+     * Maps a {@link Tool} to a {@link LLMToolDTO}.
      *
      * @param tool the LLM tool
      * @param locale the locale to use for the DTO
      *
      * @return the corresponding DTO
      */
-    public static LLMToolDTO map(LLMTool tool, @Nullable Locale locale) {
+    public static LLMToolDTO map(Tool tool, @Nullable Locale locale) {
         return new LLMToolDTO(tool.getUID(), tool.getLabel(locale), tool.getDescription(locale));
     }
 }
