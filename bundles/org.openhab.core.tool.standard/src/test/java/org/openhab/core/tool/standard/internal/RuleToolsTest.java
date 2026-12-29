@@ -32,10 +32,10 @@ import org.openhab.core.automation.RuleStatusDetail;
 import org.openhab.core.automation.RuleStatusInfo;
 import org.openhab.core.automation.Visibility;
 import org.openhab.core.automation.util.RuleBuilder;
-import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolException;
+import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolSource;
 
 /**
@@ -73,9 +73,9 @@ public class RuleToolsTest {
     }
 
     @Test
-    public void needFullAccess() {
-        assertEquals(ToolAccess.FULL, listTool.getAccess());
-        assertEquals(ToolAccess.FULL, enableTool.getAccess());
+    public void toolsBelongToTheRules() {
+        assertEquals(ToolGroupRegistry.RULES, listTool.getGroup());
+        assertEquals(ToolGroupRegistry.RULES, enableTool.getGroup());
     }
 
     @Test

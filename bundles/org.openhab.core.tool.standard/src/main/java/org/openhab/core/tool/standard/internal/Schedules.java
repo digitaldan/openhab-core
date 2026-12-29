@@ -53,7 +53,6 @@ import org.openhab.core.items.Item;
 import org.openhab.core.scheduler.CronAdjuster;
 import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolException;
-import org.openhab.core.tool.ToolPermissions;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
@@ -97,7 +96,6 @@ public class Schedules implements EventSubscriber {
     private final Logger logger = LoggerFactory.getLogger(Schedules.class);
     private final RuleRegistry ruleRegistry;
     private final RuleManager ruleManager;
-    private final ToolPermissions toolPermissions;
     private final Clock clock;
     private final Set<String> running = ConcurrentHashMap.newKeySet();
     private final Set<String> refused = ConcurrentHashMap.newKeySet();
@@ -129,18 +127,16 @@ public class Schedules implements EventSubscriber {
     }
 
     @Activate
-    public Schedules(final @Reference RuleRegistry ruleRegistry, final @Reference RuleManager ruleManager,
-            final @Reference ToolPermissions toolPermissions) {
-        this(ruleRegistry, ruleManager, toolPermissions, Clock.systemDefaultZone());
+    public Schedules(final @Reference RuleRegistry ruleRegistry, final @Reference RuleManager ruleManager) {
+        this(ruleRegistry, ruleManager, Clock.systemDefaultZone());
     }
 
     /**
      * @param clock the clock with the time zone of the rule engine's timers
      */
-    Schedules(RuleRegistry ruleRegistry, RuleManager ruleManager, ToolPermissions toolPermissions, Clock clock) {
+    Schedules(RuleRegistry ruleRegistry, RuleManager ruleManager, Clock clock) {
         this.ruleRegistry = ruleRegistry;
         this.ruleManager = ruleManager;
-        this.toolPermissions = toolPermissions;
         this.clock = clock;
         removeMissed();
     }
@@ -224,16 +220,15 @@ public class Schedules implements EventSubscriber {
 
     /**
      * Returns the scheduled commands of a caller, the next one first: those the caller scheduled and those scheduled
-     * without a user, or all of them for a caller with full access.
+     * without a user, or all of them for an administrator.
      *
      * @param caller the caller
      * @return the schedules
      */
     List<Schedule> getAll(ToolCaller caller) {
         removeMissed();
-        boolean fullAccess = toolPermissions.hasFullAccess(caller);
         return rules().stream().map(this::toSchedule)
-                .filter(schedule -> fullAccess || schedule.owner() == null || schedule.isOwnedBy(caller))
+                .filter(schedule -> caller.isAdmin() || schedule.owner() == null || schedule.isOwnedBy(caller))
                 .sorted(Comparator.comparing(Schedule::nextRun, Comparator.nullsLast(Comparator.naturalOrder())))
                 .toList();
     }

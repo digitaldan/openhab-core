@@ -27,10 +27,10 @@ import org.openhab.core.automation.RuleStatus;
 import org.openhab.core.automation.RuleStatusInfo;
 import org.openhab.core.automation.Visibility;
 import org.openhab.core.tool.Tool;
-import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolEffect;
 import org.openhab.core.tool.ToolException;
+import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolInput;
 import org.openhab.core.tool.ToolInputType;
 import org.osgi.service.component.annotations.Activate;
@@ -79,8 +79,8 @@ public class RuleListTool implements Tool {
     }
 
     @Override
-    public ToolAccess getAccess() {
-        return ToolAccess.FULL;
+    public @Nullable String getGroup() {
+        return ToolGroupRegistry.RULES;
     }
 
     @Override

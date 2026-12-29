@@ -61,6 +61,7 @@ import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolException;
+import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolPermissions;
 import org.openhab.core.tool.ToolSource;
 import org.openhab.core.tool.UnrecoverableToolException;
@@ -99,7 +100,7 @@ public class ScheduleToolsTest {
             Map.of("alice", Set.of(Role.USER), "bob", Set.of(Role.USER), "admin", Set.of(Role.ADMIN)));
 
     // The settings the permissions are answered from, as ToolPermissionsImpl and ItemPermissionResolverImpl do.
-    private boolean fullAccess;
+    private boolean unsharedItemsForAdministrators;
     private boolean implicitUserRole = true;
     private ItemPermission itemPermission = ItemPermission.READ_WRITE;
 
@@ -116,7 +117,6 @@ public class ScheduleToolsTest {
         when(itemRegistry.getItem("Light")).thenReturn(item);
         when(itemRegistry.get("Light")).thenReturn(item);
         when(toolPermissions.hasAccess(any())).thenAnswer(invocation -> hasAccess(invocation.getArgument(0)));
-        when(toolPermissions.hasFullAccess(any())).thenAnswer(invocation -> hasFullAccess(invocation.getArgument(0)));
         when(toolPermissions.check(any(), any()))
                 .thenAnswer(invocation -> hasAccess(invocation.getArgument(1)) ? ToolPermissions.Decision.ALLOW
                         : ToolPermissions.Decision.DENY);
@@ -125,7 +125,7 @@ public class ScheduleToolsTest {
             if (!hasAccess(caller)) {
                 return ItemPermission.NO_ACCESS;
             }
-            return hasFullAccess(caller) ? ItemPermission.READ_WRITE : itemPermission;
+            return unsharedItemsForAdministrators && caller.isAdmin() ? ItemPermission.READ_WRITE : itemPermission;
         });
         when(itemPermissionResolver.isAccessible(any(), any())).thenCallRealMethod();
         when(userRegistry.get(any())).thenAnswer(invocation -> {
@@ -137,12 +137,19 @@ public class ScheduleToolsTest {
 
         RuleManager ruleManager = mock(RuleManager.class);
         when(ruleManager.isEnabled(any())).thenReturn(true);
-        schedules = new Schedules(ruleRegistry, ruleManager, toolPermissions);
+        schedules = new Schedules(ruleRegistry, ruleManager);
         commandTool = new ScheduleCommandTool(itemRegistry, itemPermissionResolver, timeZoneProvider, schedules);
         handlerFactory = new ScheduleModuleHandlerFactory(commandTool, schedules, toolPermissions, itemRegistry,
                 itemPermissionResolver, userRegistry, eventPublisher);
         listTool = new ScheduleListTool(itemRegistry, itemPermissionResolver, timeZoneProvider, schedules);
         cancelTool = new ScheduleCancelTool(itemRegistry, itemPermissionResolver, schedules);
+    }
+
+    @Test
+    public void toolsBelongToTheSchedules() {
+        assertEquals(ToolGroupRegistry.SCHEDULES, commandTool.getGroup());
+        assertEquals(ToolGroupRegistry.SCHEDULES, listTool.getGroup());
+        assertEquals(ToolGroupRegistry.SCHEDULES, cancelTool.getGroup());
     }
 
     @ParameterizedTest
@@ -298,8 +305,8 @@ public class ScheduleToolsTest {
     }
 
     @Test
-    public void scheduleIsRemovedAfterFullAccessWasSwitchedOff() throws ToolException {
-        fullAccess = true;
+    public void scheduleIsRemovedAfterUnsharedItemsWereSwitchedOff() throws ToolException {
+        unsharedItemsForAdministrators = true;
         itemPermission = ItemPermission.NO_ACCESS;
         commandTool.call(WEEKLY, ADMIN);
         String uid = rules.keySet().iterator().next();
@@ -307,7 +314,7 @@ public class ScheduleToolsTest {
         verify(eventPublisher).post(any());
         assertTrue(rules.containsKey(uid));
 
-        fullAccess = false;
+        unsharedItemsForAdministrators = false;
 
         clearInvocations(eventPublisher);
         assertNotSentAndRemoved();
@@ -358,8 +365,8 @@ public class ScheduleToolsTest {
     }
 
     @Test
-    public void scheduleWithoutAUserDoesNotUseFullAccess() throws ToolException {
-        fullAccess = true;
+    public void scheduleWithoutAUserIsNotSentAsAnAdministrator() throws ToolException {
+        unsharedItemsForAdministrators = true;
         itemPermission = ItemPermission.NO_ACCESS;
         ToolContext console = ToolContext.of(new ToolCaller(ToolSource.MODEL, null, Set.of(Role.ADMIN), null),
                 Locale.ENGLISH);
@@ -377,7 +384,6 @@ public class ScheduleToolsTest {
                         .withConfiguration(new Configuration(Map.of("itemName", "Light", "command", "ON"))).build())
                 .build();
         rules.put(rule.getUID(), rule);
-        fullAccess = true;
 
         assertEquals("No commands are scheduled.", listTool.call(Map.of(), ADMIN));
         assertThrows(ToolException.class, () -> cancelTool.call(Map.of("id", rule.getUID()), ADMIN));
@@ -392,9 +398,6 @@ public class ScheduleToolsTest {
         assertTrue(listTool.call(Map.of(), ALICE).startsWith("- " + uid + ": 'ON' to Light, repeated, next at "));
         assertEquals("No commands are scheduled.", listTool.call(Map.of(), BOB));
         assertEquals("No commands are scheduled.", listTool.call(Map.of(), CONTEXT));
-        assertEquals("No commands are scheduled.", listTool.call(Map.of(), ADMIN));
-
-        fullAccess = true;
         assertTrue(listTool.call(Map.of(), ADMIN).startsWith("- " + uid + ": 'ON' to Light, repeated, next at "));
     }
 
@@ -410,7 +413,6 @@ public class ScheduleToolsTest {
         assertEquals(Objects.requireNonNull(missing.getMessage()).replace(Schedules.UID_PREFIX + "missing", uid),
                 hidden.getMessage());
         assertThrows(ToolException.class, () -> cancelTool.call(Map.of("id", uid), CONTEXT));
-        assertThrows(ToolException.class, () -> cancelTool.call(Map.of("id", uid), ADMIN));
         assertEquals(1, rules.size());
 
         assertEquals("Cancelled command 'ON' for item 'Light'.", cancelTool.call(Map.of("id", uid), ALICE));
@@ -418,9 +420,8 @@ public class ScheduleToolsTest {
     }
 
     @Test
-    public void fullAccessCancelsSchedulesOfOtherUsers() throws ToolException {
+    public void administratorCancelsSchedulesOfOtherUsers() throws ToolException {
         commandTool.call(WEEKLY, ALICE);
-        fullAccess = true;
 
         cancelTool.call(Map.of("id", rules.keySet().iterator().next()), ADMIN);
 
@@ -501,10 +502,6 @@ public class ScheduleToolsTest {
 
     private boolean hasAccess(ToolCaller caller) {
         return caller.isAdmin() || caller.roles().contains(Role.USER) || (caller.user() == null && implicitUserRole);
-    }
-
-    private boolean hasFullAccess(ToolCaller caller) {
-        return fullAccess && caller.isAdmin();
     }
 
     /**

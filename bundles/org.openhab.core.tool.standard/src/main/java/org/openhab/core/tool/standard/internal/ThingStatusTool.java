@@ -29,10 +29,10 @@ import org.openhab.core.thing.ThingStatusDetail;
 import org.openhab.core.thing.ThingStatusInfo;
 import org.openhab.core.thing.i18n.ThingStatusInfoI18nLocalizationService;
 import org.openhab.core.tool.Tool;
-import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolEffect;
 import org.openhab.core.tool.ToolException;
+import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolInput;
 import org.openhab.core.tool.ToolInputType;
 import org.osgi.service.component.annotations.Activate;
@@ -85,8 +85,8 @@ public class ThingStatusTool implements Tool {
     }
 
     @Override
-    public ToolAccess getAccess() {
-        return ToolAccess.FULL;
+    public @Nullable String getGroup() {
+        return ToolGroupRegistry.MODEL;
     }
 
     @Override

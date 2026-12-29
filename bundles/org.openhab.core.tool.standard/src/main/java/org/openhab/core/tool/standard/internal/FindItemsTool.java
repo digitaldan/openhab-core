@@ -48,11 +48,11 @@ import org.openhab.core.semantics.Equipment;
 import org.openhab.core.semantics.SemanticTags;
 import org.openhab.core.semantics.Tag;
 import org.openhab.core.tool.Tool;
-import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolEffect;
 import org.openhab.core.tool.ToolException;
+import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolInput;
 import org.openhab.core.tool.ToolInputType;
 import org.openhab.core.types.State;
@@ -137,8 +137,8 @@ public class FindItemsTool implements Tool {
     }
 
     @Override
-    public ToolAccess getAccess() {
-        return ToolAccess.LIMITED;
+    public @Nullable String getGroup() {
+        return ToolGroupRegistry.ITEMS;
     }
 
     @Override

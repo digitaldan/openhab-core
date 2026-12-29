@@ -46,7 +46,6 @@ import org.openhab.core.library.items.StringItem;
 import org.openhab.core.library.items.SwitchItem;
 import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolException;
-import org.openhab.core.tool.ToolPermissions;
 import org.openhab.core.tool.ToolSource;
 import org.openhab.core.tool.standard.internal.Schedules.Schedule;
 
@@ -69,7 +68,6 @@ public class SchedulesTest {
     private final Map<String, Rule> rules = new LinkedHashMap<>();
     private final RuleRegistry ruleRegistry = mock(RuleRegistry.class);
     private final RuleManager ruleManager = mock(RuleManager.class);
-    private final ToolPermissions toolPermissions = mock(ToolPermissions.class);
     private final SwitchItem item = new SwitchItem("Light");
     private final Clock clock = mock(Clock.class);
 
@@ -81,7 +79,7 @@ public class SchedulesTest {
         when(ruleManager.isEnabled(any())).thenReturn(true);
         when(clock.getZone()).thenReturn(ZONE);
         setTime(NOW);
-        schedules = new Schedules(ruleRegistry, ruleManager, toolPermissions, clock);
+        schedules = new Schedules(ruleRegistry, ruleManager, clock);
     }
 
     static void mockRules(RuleRegistry ruleRegistry, Map<String, Rule> rules) {
@@ -164,12 +162,10 @@ public class SchedulesTest {
         assertEquals(List.of(ofAlice, withoutUser), schedules.getAll(ALICE));
         assertEquals(List.of(ofBob, withoutUser), schedules.getAll(BOB));
         assertEquals(List.of(withoutUser), schedules.getAll(CALLER));
-        assertEquals(List.of(withoutUser), schedules.getAll(ADMIN), "An administrator without full access");
     }
 
     @Test
-    public void getAllReturnsEverythingWithFullAccess() throws ToolException {
-        when(toolPermissions.hasFullAccess(ADMIN)).thenReturn(true);
+    public void getAllReturnsEverythingToAnAdministrator() throws ToolException {
         Schedule ofAlice = schedules.addOnce(item, "OFF", NOW.plusHours(1), ALICE);
         Schedule ofBob = schedules.addOnce(item, "OFF", NOW.plusHours(2), BOB);
 
@@ -226,7 +222,7 @@ public class SchedulesTest {
         String pending = schedules.addOnce(item, "OFF", NOW.plusHours(3), CALLER).uid();
         setTime(NOW.plusHours(1));
 
-        new Schedules(ruleRegistry, ruleManager, toolPermissions, clock);
+        new Schedules(ruleRegistry, ruleManager, clock);
 
         assertFalse(rules.containsKey(missed));
         assertTrue(rules.containsKey(pending));
@@ -273,10 +269,9 @@ public class SchedulesTest {
 
     @Test
     public void ruleWithAnotherActionIsNotASchedule() {
-        when(toolPermissions.hasFullAccess(ADMIN)).thenReturn(true);
         Rule rule = otherRule("old", "0 0 7 ? * MON");
 
-        new Schedules(ruleRegistry, ruleManager, toolPermissions, clock);
+        new Schedules(ruleRegistry, ruleManager, clock);
         status(rule.getUID(), RuleStatus.RUNNING);
         status(rule.getUID(), RuleStatus.IDLE);
 
@@ -309,7 +304,7 @@ public class SchedulesTest {
         setTime(NOW.plusHours(1));
         status(rule.getUID(), RuleStatus.IDLE);
         schedules.getAll(CALLER);
-        new Schedules(ruleRegistry, ruleManager, toolPermissions, clock);
+        new Schedules(ruleRegistry, ruleManager, clock);
         assertSame(rule, rules.get(rule.getUID()), "After its time has passed");
     }
 

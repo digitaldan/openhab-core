@@ -31,6 +31,7 @@ import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolException;
+import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolSource;
 import org.openhab.core.tool.UnrecoverableToolException;
 import org.openhab.core.voice.security.ItemPermission;
@@ -68,6 +69,11 @@ public class ItemCommandToolTest {
     @Test
     public void getUIDReturnsCorrectId() {
         assertEquals(ItemCommandTool.ID, tool.getUID());
+    }
+
+    @Test
+    public void toolBelongsToTheItems() {
+        assertEquals(ToolGroupRegistry.ITEMS, tool.getGroup());
     }
 
     @Test

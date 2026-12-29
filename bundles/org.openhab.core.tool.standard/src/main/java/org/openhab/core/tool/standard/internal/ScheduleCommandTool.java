@@ -33,9 +33,9 @@ import org.openhab.core.i18n.TimeZoneProvider;
 import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.tool.Tool;
-import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolException;
+import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolInput;
 import org.openhab.core.tool.ToolInputType;
 import org.openhab.core.tool.standard.internal.Schedules.Schedule;
@@ -106,8 +106,8 @@ public class ScheduleCommandTool implements Tool {
     }
 
     @Override
-    public ToolAccess getAccess() {
-        return ToolAccess.LIMITED;
+    public @Nullable String getGroup() {
+        return ToolGroupRegistry.SCHEDULES;
     }
 
     @Override
