@@ -91,6 +91,8 @@ public class ToolResourceTest {
             Tool tool = invocation.getArgument(0);
             return "rule-tools".equals(tool.getGroup()) ? tool.getAccess() : null;
         });
+        when(toolGroupRegistry.canSetToolAccess(any()))
+                .thenAnswer(invocation -> invocation.<Tool> getArgument(0).getAccessName() != null);
         when(toolRegistry.get(any())).thenAnswer(invocation -> tools.stream()
                 .filter(tool -> tool.getUID().equals(invocation.getArgument(0))).findFirst().orElse(null));
         when(toolRegistry.getAll()).thenAnswer(invocation -> List.copyOf(tools));

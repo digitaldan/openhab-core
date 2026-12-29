@@ -81,8 +81,9 @@ public class ThingActionToolGroupProvider extends AbstractProvider<ToolGroup>
      * Returns the UID of the group for the actions of a Thing.
      */
     static String uid(ThingUID thingUID) {
-        // The segments of a Thing UID cannot contain a dot.
-        return UID_PREFIX + thingUID.getAsString().replace(':', '.');
+        // The keys of a configuration are not case-sensitive but Thing UIDs are, so capital letters are marked with _
+        // and _ is doubled. The segments of a Thing UID cannot contain a dot.
+        return UID_PREFIX + thingUID.getAsString().replace("_", "__").replaceAll("[A-Z]", "_$0").replace(':', '.');
     }
 
     @Override
@@ -106,6 +107,8 @@ public class ThingActionToolGroupProvider extends AbstractProvider<ToolGroup>
 
     @Override
     public void added(Provider<Thing> provider, Thing thing) {
+        // An earlier Thing with the same UID may have been deleted while this component was not active.
+        toolGroupRegistry.removeAccess(uid(thing.getUID()));
     }
 
     @Override

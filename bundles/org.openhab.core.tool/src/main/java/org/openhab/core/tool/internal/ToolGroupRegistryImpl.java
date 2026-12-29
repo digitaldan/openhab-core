@@ -24,6 +24,7 @@ import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -46,9 +47,8 @@ import org.slf4j.LoggerFactory;
 
 /**
  * The {@link ToolGroupRegistryImpl} keeps the access of the groups in the configuration
- * {@value #CONFIGURATION_PID}, which has the UID of a group as key and a {@link ToolAccess} as value. The key for a
- * tool
- * with an access of its own is the UID of its group, {@value #TOOL_SEPARATOR} and {@link Tool#getAccessName()}.
+ * {@value #CONFIGURATION_PID}. The key is the UID of a group and the value a {@link ToolAccess}.
+ * If a tool has an access of its own, {@value #TOOL_SEPARATOR} and {@link Tool#getAccessName()} follow the UID.
  *
  * @author Dan Cunningham - Initial contribution
  */
@@ -75,11 +75,26 @@ public class ToolGroupRegistryImpl extends AbstractRegistry<ToolGroup, String, T
     public ToolGroupRegistryImpl(final @Reference ConfigurationAdmin configurationAdmin, Map<String, Object> config) {
         super(ToolGroupProvider.class);
         this.configurationAdmin = configurationAdmin;
-        modified(config);
+        useAccess(config);
     }
 
+    /**
+     * Reads the stored configuration, as the one of this change may be older than the last {@link #store}.
+     */
     @Modified
-    protected final void modified(Map<String, Object> config) {
+    protected synchronized void modified() {
+        try {
+            Dictionary<String, Object> properties = configurationAdmin.getConfiguration(CONFIGURATION_PID, null)
+                    .getProperties();
+            useAccess(properties == null ? Map.of()
+                    : Collections.list(properties.keys()).stream()
+                            .collect(Collectors.toMap(key -> key, properties::get)));
+        } catch (IOException e) {
+            logger.warn("Could not read who may use the tool groups, so the last change is not in effect", e);
+        }
+    }
+
+    private void useAccess(Map<String, Object> config) {
         Map<String, String> newAccess = newAccessMap();
         config.forEach((key, value) -> newAccess.put(key, value.toString()));
         accessByKey = newAccess;
@@ -155,10 +170,17 @@ public class ToolGroupRegistryImpl extends AbstractRegistry<ToolGroup, String, T
     }
 
     @Override
+    public boolean canSetToolAccess(Tool tool) {
+        ToolGroup group = getGroup(tool);
+        String name = tool.getAccessName();
+        return group != null && name != null && hasToolAccess(group) && VALID_UID.matcher(name).matches();
+    }
+
+    @Override
     public void setToolAccess(Tool tool, @Nullable ToolAccess access) {
         ToolGroup group = getGroup(tool);
         String name = tool.getAccessName();
-        if (group == null || name == null || !hasToolAccess(group) || !VALID_UID.matcher(name).matches()) {
+        if (group == null || name == null || !canSetToolAccess(tool)) {
             throw new IllegalArgumentException("The access of tool '" + tool.getUID() + "' cannot be set");
         }
         String key = toolKey(group.getUID(), name);

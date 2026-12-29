@@ -247,7 +247,7 @@ public class ToolResource implements RESTResource {
     private @Nullable ToolDTO map(Tool tool, ToolGroup group, Locale locale) {
         try {
             return new ToolDTO(tool.getUID(), Objects.requireNonNull(tool.getLabel(locale)), tool.getEffect(),
-                    toolGroupRegistry.getToolAccess(tool), hasToolAccess(group) && tool.getAccessName() != null);
+                    toolGroupRegistry.getToolAccess(tool), toolGroupRegistry.canSetToolAccess(tool));
         } catch (RuntimeException e) {
             logger.warn("Leaving out tool '{}' because it failed", tool.getUID(), e);
             return null;
@@ -258,20 +258,14 @@ public class ToolResource implements RESTResource {
         try {
             return new ToolGroupDTO(group.getUID(), Objects.requireNonNull(group.getLabel(locale)),
                     group.getDescription(locale), group.getSection(locale), toolGroupRegistry.getAccess(group),
-                    group.getDefaultAccess(), group.isAdministratorsOnly(), hasToolAccess(group),
+                    group.getDefaultAccess(), group.isAdministratorsOnly(),
+                    group.hasToolAccess() && !group.isAdministratorsOnly(),
                     tools.stream().sorted(Comparator.comparing(ToolDTO::label, String.CASE_INSENSITIVE_ORDER)
                             .thenComparing(ToolDTO::uid)).toList());
         } catch (RuntimeException e) {
             logger.warn("Leaving out tool group '{}' because it failed", group.getUID(), e);
             return null;
         }
-    }
-
-    /**
-     * Returns whether the access of a tool counts. It does not in a group for administrators only.
-     */
-    private static boolean hasToolAccess(ToolGroup group) {
-        return group.hasToolAccess() && !group.isAdministratorsOnly();
     }
 
     private static Response toolNotFound(String uid) {

@@ -52,7 +52,9 @@ public class ToolGroupRegistryImplTest {
         assertEquals(ToolAccess.EVERYONE, registry.getAccess(LIGHTS));
         assertEquals(ToolAccess.OFF, registry.getAccess(SCRIPTS));
 
-        registry.modified(Map.of("lights", " users ", "scripts", "ADMINISTRATORS", "component.id", 5L));
+        when(registry.configuration.getProperties()).thenReturn(
+                new Hashtable<>(Map.of("lights", " users ", "scripts", "ADMINISTRATORS", "component.id", 5L)));
+        registry.modified();
         assertEquals(ToolAccess.USERS, registry.getAccess(LIGHTS));
         assertEquals(ToolAccess.ADMINISTRATORS, registry.getAccess(SCRIPTS));
     }
@@ -99,6 +101,21 @@ public class ToolGroupRegistryImplTest {
     }
 
     @Test
+    public void aLateNotificationDoesNotUndoANewerChange() throws IOException {
+        TestGroupRegistry registry = new TestGroupRegistry(Map.of(), LIGHTS, THINGS);
+        registry.setAccess(THINGS, ToolAccess.USERS);
+        registry.setAccess(LIGHTS, ToolAccess.OFF);
+        when(registry.configuration.getProperties())
+                .thenReturn(new Hashtable<>(Map.of("things", "USERS", "lights", "OFF")));
+
+        // the one for the first change arrives after the second change
+        registry.modified();
+
+        assertEquals(ToolAccess.USERS, registry.getAccess(THINGS));
+        assertEquals(ToolAccess.OFF, registry.getAccess(LIGHTS));
+    }
+
+    @Test
     public void setAccessWithoutAValueGoesBackToTheDefault() throws IOException {
         TestGroupRegistry registry = new TestGroupRegistry(Map.of("lights", "OFF"), LIGHTS);
         when(registry.configuration.getProperties()).thenReturn(new Hashtable<>(Map.of("lights", "OFF")));
@@ -125,6 +142,7 @@ public class ToolGroupRegistryImplTest {
         Tool reboot = tool("things", "test.reboot");
         assertNull(registry.getToolAccess(reboot));
 
+        assertTrue(registry.canSetToolAccess(reboot));
         registry.setToolAccess(reboot, ToolAccess.ADMINISTRATORS);
 
         assertEquals(ToolAccess.ADMINISTRATORS, registry.getToolAccess(reboot));
@@ -150,6 +168,7 @@ public class ToolGroupRegistryImplTest {
 
         for (Tool tool : List.of(tool("lights", "on"), tool("admin", "on"), tool("unknown", "on"),
                 TestTool.inGroup("things"), tool("things", "a:b"))) {
+            assertFalse(registry.canSetToolAccess(tool));
             assertThrows(IllegalArgumentException.class, () -> registry.setToolAccess(tool, ToolAccess.USERS));
             assertNull(registry.getToolAccess(tool));
         }

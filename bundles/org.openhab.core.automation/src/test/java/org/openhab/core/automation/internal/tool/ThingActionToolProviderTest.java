@@ -54,6 +54,7 @@ import org.openhab.core.thing.ManagedThingProvider;
 import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingRegistry;
 import org.openhab.core.thing.ThingTypeUID;
+import org.openhab.core.thing.ThingUID;
 import org.openhab.core.thing.binding.ThingHandler;
 import org.openhab.core.thing.binding.builder.ThingBuilder;
 import org.openhab.core.tool.Tool;
@@ -156,15 +157,27 @@ public class ThingActionToolProviderTest {
     }
 
     @Test
-    public void accessIsRemovedWhenTheThingIsDeleted() {
+    public void accessIsRemovedWhenTheThingIsDeletedOrCreated() {
         Thing thing = handler1Mock.getThing();
         groupProvider.updated(managedThingProviderMock, thing, thing);
-        groupProvider.added(managedThingProviderMock, thing);
         verify(toolGroupRegistryMock, never()).removeAccess(any());
 
         verify(managedThingProviderMock).addProviderChangeListener(groupProvider);
         groupProvider.removed(managedThingProviderMock, thing);
         verify(toolGroupRegistryMock).removeAccess(GROUP1);
+        groupProvider.added(managedThingProviderMock, thing);
+        verify(toolGroupRegistryMock, times(2)).removeAccess(GROUP1);
+    }
+
+    @Test
+    public void groupsOfThingsThatOnlyDifferInCaseDiffer() {
+        Set<String> uids = Stream.of("dev1", "Dev1", "_dev1", "_Dev1", "DEV1", "D_ev1", "__dev1")
+                .map(id -> ThingActionToolGroupProvider.uid(new ThingUID(THING_TYPE_UID, id)).toLowerCase(Locale.ROOT))
+                .collect(toSet());
+
+        assertThat(uids, hasSize(7));
+        assertEquals("thing-actions.binding.thing-type._dev__1",
+                ThingActionToolGroupProvider.uid(new ThingUID(THING_TYPE_UID, "Dev_1")).toLowerCase(Locale.ROOT));
     }
 
     @Test

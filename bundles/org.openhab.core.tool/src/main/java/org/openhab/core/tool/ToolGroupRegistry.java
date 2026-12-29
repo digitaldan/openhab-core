@@ -84,6 +84,14 @@ public interface ToolGroupRegistry extends Registry<ToolGroup, String> {
     ToolAccess getToolAccess(Tool tool);
 
     /**
+     * Returns whether {@link #setToolAccess(Tool, ToolAccess)} can be used for a tool.
+     *
+     * @param tool the tool
+     * @return whether the access of the tool can be set
+     */
+    boolean canSetToolAccess(Tool tool);
+
+    /**
      * Sets who may use a tool, see {@link Tool#getAccessName()}.
      *
      * @param tool the tool

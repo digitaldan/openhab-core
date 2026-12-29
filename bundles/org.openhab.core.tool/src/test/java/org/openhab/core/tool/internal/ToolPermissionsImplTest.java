@@ -14,6 +14,8 @@ package org.openhab.core.tool.internal;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.util.List;
 import java.util.Map;
@@ -25,12 +27,15 @@ import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.openhab.core.auth.Role;
+import org.openhab.core.tool.Tool;
 import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolEffect;
 import org.openhab.core.tool.ToolGroup;
+import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolPermissions.Decision;
 import org.openhab.core.tool.ToolSource;
 
@@ -85,6 +90,21 @@ public class ToolPermissionsImplTest {
                     is(isAllowed ? Decision.ALLOW : Decision.DENY));
             assertThat(caller.toString(), permissions.isAllowed(GROUP, caller), is(isAllowed));
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "ADMINISTRATORS,EVERYONE,ALLOW", "EVERYONE,ADMINISTRATORS,DENY", "EVERYONE,OFF,DENY",
+            "EVERYONE,invalid,DENY", "OFF,EVERYONE,DENY" })
+    public void theAccessOfAToolReplacesTheOneOfItsGroupUnlessThatIsOff(ToolAccess group, String tool,
+            Decision expected) {
+        ToolGroupRegistry groups = new TestGroupRegistry(Map.of(GROUP + "..send", tool),
+                new TestGroup(GROUP, group, false, true));
+        Tool send = mock(Tool.class);
+        when(send.getGroup()).thenReturn(GROUP);
+        when(send.getAccessName()).thenReturn("send");
+        when(send.getEffect()).thenReturn(ToolEffect.CHANGE);
+
+        assertThat(new ToolPermissionsImpl(anonymousAccess, groups).check(send, USER), is(expected));
     }
 
     @Test
