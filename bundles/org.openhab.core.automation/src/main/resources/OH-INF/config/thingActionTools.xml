@@ -10,7 +10,8 @@
 			<context>thing</context>
 			<label>Things</label>
 			<description>Only offers the actions of these Things. Leave it empty to offer the actions of all Things. The
-				Assistant Access settings choose who may use them.</description>
+				AI Tool
+				Permissions settings choose who may use them.</description>
 		</parameter>
 	</config-description>
 

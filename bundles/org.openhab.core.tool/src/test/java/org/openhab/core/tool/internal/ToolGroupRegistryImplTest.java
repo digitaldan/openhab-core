@@ -54,6 +54,18 @@ public class ToolGroupRegistryImplTest {
         assertEquals(ToolAccess.ADMINISTRATORS, registry.getAccess(SCRIPTS));
     }
 
+    @Test
+    public void findsTheAccessWhateverTheCaseOfItsKey() throws IOException {
+        TestGroupRegistry registry = new TestGroupRegistry(Map.of("Lights", "OFF"), LIGHTS, SCRIPTS);
+        assertEquals(ToolAccess.OFF, registry.getAccess(LIGHTS));
+
+        registry.setAccess(SCRIPTS, ToolAccess.ADMINISTRATORS);
+        assertEquals(ToolAccess.OFF, registry.getAccess(LIGHTS));
+
+        registry.setAccess(LIGHTS, ToolAccess.USERS);
+        assertEquals(ToolAccess.USERS, registry.getAccess(LIGHTS));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = { "", "all", "true", "EVERYONE,USERS" })
     public void nobodyCanUseAGroupWithAnInvalidAccess(String access) {

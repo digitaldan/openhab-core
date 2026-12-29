@@ -14,12 +14,12 @@ package org.openhab.core.tool.internal;
 
 import java.io.IOException;
 import java.util.Dictionary;
-import java.util.HashMap;
 import java.util.Hashtable;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
@@ -62,7 +62,8 @@ public class ToolGroupRegistryImpl extends AbstractRegistry<ToolGroup, String, T
     private final Logger logger = LoggerFactory.getLogger(ToolGroupRegistryImpl.class);
     private final ConfigurationAdmin configurationAdmin;
     private final Set<String> reportedGroups = ConcurrentHashMap.newKeySet();
-    private volatile Map<String, String> accessByGroup = Map.of();
+    // The keys of a configuration are not case-sensitive.
+    private volatile Map<String, String> accessByGroup = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 
     @Activate
     public ToolGroupRegistryImpl(final @Reference ConfigurationAdmin configurationAdmin, Map<String, Object> config) {
@@ -73,9 +74,9 @@ public class ToolGroupRegistryImpl extends AbstractRegistry<ToolGroup, String, T
 
     @Modified
     protected final void modified(Map<String, Object> config) {
-        Map<String, String> newAccess = new HashMap<>();
+        Map<String, String> newAccess = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         config.forEach((key, value) -> newAccess.put(key, value.toString()));
-        accessByGroup = Map.copyOf(newAccess);
+        accessByGroup = newAccess;
         reportedGroups.clear();
     }
 
@@ -85,7 +86,7 @@ public class ToolGroupRegistryImpl extends AbstractRegistry<ToolGroup, String, T
         if (!VALID_UID.matcher(element.getUID()).matches()) {
             throw new IllegalArgumentException("Invalid UID of a tool group: " + element.getUID());
         }
-        // Its keys are not case-sensitive, so the groups would share their access.
+        // Groups that only differ in case would share their access.
         if (stream().anyMatch(group -> group.getUID().equalsIgnoreCase(element.getUID()))) {
             throw new IllegalArgumentException("There is already a tool group " + element.getUID());
         }
@@ -133,7 +134,8 @@ public class ToolGroupRegistryImpl extends AbstractRegistry<ToolGroup, String, T
             Configuration configuration = configurationAdmin.getConfiguration(CONFIGURATION_PID, null);
             Dictionary<String, Object> properties = Objects.requireNonNullElseGet(configuration.getProperties(),
                     Hashtable::new);
-            Map<String, String> newAccess = new HashMap<>(accessByGroup);
+            Map<String, String> newAccess = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+            newAccess.putAll(accessByGroup);
             if (access == null) {
                 properties.remove(group.getUID());
                 newAccess.remove(group.getUID());
@@ -143,7 +145,7 @@ public class ToolGroupRegistryImpl extends AbstractRegistry<ToolGroup, String, T
             }
             configuration.update(properties);
             // The new configuration arrives later, but the change has to be in effect when this returns.
-            accessByGroup = Map.copyOf(newAccess);
+            accessByGroup = newAccess;
         } catch (IOException e) {
             throw new IllegalStateException("The access of the tool group '" + group.getUID() + "' could not be stored",
                     e);
