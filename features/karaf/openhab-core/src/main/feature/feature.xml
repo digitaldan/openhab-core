@@ -192,14 +192,6 @@
 		<bundle>mvn:org.openhab.core.bundles/org.openhab.core.io.http.auth/${project.version}</bundle>
 	</feature>
 
-	<feature name="openhab-core-io-mcp-client" description="Model Context Protocol (MCP) client" version="${project.version}">
-		<feature>openhab-core-base</feature>
-		<feature>openhab-core-auth-oauth2client</feature>
-		<bundle>mvn:org.openhab.core.bundles/org.openhab.core.io.mcp.client/${project.version}</bundle>
-		<requirement>openhab.tp;filter:="(feature=mcp)"</requirement>
-		<feature dependency="true">openhab.tp-mcp</feature>
-	</feature>
-
 	<feature name="openhab-core-io-rest-auth" version="${project.version}">
 		<feature>openhab-core-base</feature>
 		<feature>openhab-core-auth-jaas</feature>
@@ -482,7 +474,6 @@
 		<feature>openhab-core-automation-module-media</feature>
 		<feature>openhab-core-io-console-karaf</feature>
 		<feature>openhab-core-io-http-auth</feature>
-		<feature>openhab-core-io-mcp-client</feature>
 		<feature>openhab-core-io-rest-audio</feature>
 		<feature>openhab-core-io-rest-auth</feature>
 		<feature>openhab-core-io-rest-mdns</feature>

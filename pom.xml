@@ -92,11 +92,7 @@
     <karaf.compile.version>4.5.0</karaf.compile.version>
     <karaf.tooling.version>4.5.0</karaf.tooling.version>
     <maven.plugin.tools.version>3.16.0</maven.plugin.tools.version>
-    <!-- When updating, also check reactor.core.version and the other bundles of the openhab.tp-mcp feature -->
-    <mcp.sdk.version>2.2.0</mcp.sdk.version>
     <osgitech.rest.version>1.2.3</osgitech.rest.version>
-    <!-- Pinned to a release, as mcp-core depends on a release candidate -->
-    <reactor.core.version>3.9.0</reactor.core.version>
     <sat.version>0.18.0</sat.version>
     <slf4j.version>2.0.20</slf4j.version>
     <xtext.version>2.44.0</xtext.version>

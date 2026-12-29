@@ -253,19 +253,6 @@
 		<feature dependency="true">openhab.tp-xtext</feature>
 	</feature>
 
-	<feature name="openhab.tp-mcp" description="Model Context Protocol (MCP) Java SDK" version="${project.version}">
-		<capability>openhab.tp;feature=mcp;version=${mcp.sdk.version}</capability>
-		<feature dependency="true">openhab.tp-jackson</feature>
-		<!-- The dependencies of mcp-core and mcp-json-jackson3, check them when updating mcp.sdk.version -->
-		<bundle dependency="true">mvn:org.reactivestreams/reactive-streams/1.0.4</bundle>
-		<bundle dependency="true">mvn:org.jspecify/jspecify/1.0.1</bundle>
-		<bundle dependency="true">mvn:io.projectreactor/reactor-core/${reactor.core.version}</bundle>
-		<bundle dependency="true">mvn:com.ethlo.time/itu/1.14.0</bundle>
-		<bundle dependency="true">mvn:com.networknt/json-schema-validator/3.0.8</bundle>
-		<bundle>mvn:io.modelcontextprotocol.sdk/mcp-core/${mcp.sdk.version}</bundle>
-		<bundle>mvn:io.modelcontextprotocol.sdk/mcp-json-jackson3/${mcp.sdk.version}</bundle>
-	</feature>
-
 	<feature name="openhab.tp-serial-javacomm" version="${project.version}">
 		<capability>openhab.tp;feature=serial;impl=javacomm</capability>
 		<bundle>mvn:org.eclipse.kura/org.eclipse.soda.dk.comm/1.2.201</bundle>
