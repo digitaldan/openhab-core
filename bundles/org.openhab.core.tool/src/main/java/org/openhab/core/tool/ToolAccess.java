@@ -15,18 +15,21 @@ package org.openhab.core.tool;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 
 /**
- * The access a caller needs to use a {@link Tool}.
+ * Who may use the tools of a {@link ToolGroup}. An administrator sets it for each group.
  *
  * @author Dan Cunningham - Initial contribution
  * @since 5.4.0
  */
 @NonNullByDefault
 public enum ToolAccess {
+    /** Nobody. */
+    OFF,
     /**
-     * Every user may use the tool. It can only use what was shared: Items according to their permission, or a rule or
-     * MCP server that was shared as a tool. A tool that can reach anything else needs {@link #FULL}.
+     * Every user, and also requests without a login while the implicit user role is on.
      */
-    LIMITED,
-    /** Only administrators may use the tool, and only if full access is turned on in the settings. */
-    FULL
+    EVERYONE,
+    /** Users who are logged in. */
+    USERS,
+    /** Administrators only. */
+    ADMINISTRATORS
 }

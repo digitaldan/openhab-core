@@ -89,13 +89,25 @@ public interface Tool extends Identifiable<String> {
     }
 
     /**
-     * Returns the access a caller needs to use the tool. Defaults to {@link ToolAccess#FULL}, so a tool is only offered
-     * to every user if it says so.
+     * Returns the group of the tool. An administrator chooses for each group who may use its tools.
      *
-     * @return the access
+     * @return the UID of a {@link ToolGroup}, or {@code null} if the tool belongs to the group for all other tools of
+     *         its bundle, which nobody can use until an administrator changes that
      */
-    default ToolAccess getAccess() {
-        return ToolAccess.FULL;
+    default @Nullable String getGroup() {
+        return null;
+    }
+
+    /**
+     * Returns who may use this tool, if an administrator chose that for the tool itself, e.g. in the settings of a
+     * rule.
+     * It is only used if {@link ToolGroup#hasToolAccess()} is set, and nobody can use the tool while its group is
+     * {@link ToolAccess#OFF}.
+     *
+     * @return the access, or {@code null} to use the one of the group
+     */
+    default @Nullable ToolAccess getAccess() {
+        return null;
     }
 
     /**
