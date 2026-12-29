@@ -40,9 +40,12 @@ import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolDeclinedException;
 import org.openhab.core.tool.ToolEffect;
 import org.openhab.core.tool.ToolException;
+import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolInput;
 import org.openhab.core.tool.ToolInputType;
 import org.openhab.core.tool.ToolSentence;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The {@link ToolCallTriggerHandler} makes its rule a {@link Tool}. When the tool is called, the rule runs with the
@@ -63,6 +66,7 @@ public class ToolCallTriggerHandler extends BaseTriggerModuleHandler {
     static final String CFG_INPUTS = "inputs";
     static final String CFG_SENTENCES = "sentences";
     static final String CFG_EFFECT = "effect";
+    static final String CFG_ACCESS = "access";
 
     static final String OUT_TOOL_CALL = "toolCall";
     static final String OUT_TEXT = "text";
@@ -78,12 +82,14 @@ public class ToolCallTriggerHandler extends BaseTriggerModuleHandler {
     private static final Pattern LINE_BREAK = Pattern.compile("\\R");
     private static final String RESULT_SUFFIX = RuleEngineImpl.OUTPUT_SEPARATOR + "result";
 
+    private final Logger logger = LoggerFactory.getLogger(ToolCallTriggerHandler.class);
     private final String ruleUID;
     private final RuleToolProvider provider;
     private final String description;
     private final List<ToolInput> inputs;
     private final List<String> sentences;
     private final ToolEffect effect;
+    private final @Nullable ToolAccess access;
 
     /**
      * Creates the handler.
@@ -104,6 +110,7 @@ public class ToolCallTriggerHandler extends BaseTriggerModuleHandler {
         sentences = lines(config.get(CFG_SENTENCES));
         inputs = withPlaceholderInputs(parseInputs(lines(config.get(CFG_INPUTS))), sentences);
         effect = parseEffect(config.get(CFG_EFFECT));
+        access = parseAccess(config.get(CFG_ACCESS));
     }
 
     @Override
@@ -299,6 +306,19 @@ public class ToolCallTriggerHandler extends BaseTriggerModuleHandler {
         }
     }
 
+    private @Nullable ToolAccess parseAccess(@Nullable Object config) {
+        String text = config != null ? config.toString().trim() : "";
+        if (text.isEmpty()) {
+            return null;
+        }
+        try {
+            return ToolAccess.valueOf(text.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            logger.warn("Nobody can call rule '{}' as a tool, as its access cannot be '{}'", ruleUID, text);
+            return ToolAccess.OFF;
+        }
+    }
+
     /**
      * The tool of a rule. It keeps the name, description and tags the rule had when the tool was created, as the tool
      * is created again when the rule changes.
@@ -356,8 +376,13 @@ public class ToolCallTriggerHandler extends BaseTriggerModuleHandler {
         }
 
         @Override
-        public ToolAccess getAccess() {
-            return ToolAccess.LIMITED;
+        public @Nullable String getGroup() {
+            return ToolGroupRegistry.RULE_TOOLS;
+        }
+
+        @Override
+        public @Nullable ToolAccess getAccess() {
+            return access;
         }
 
         @Override

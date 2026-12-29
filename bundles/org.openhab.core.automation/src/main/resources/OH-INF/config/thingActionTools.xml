@@ -6,17 +6,11 @@
 		https://openhab.org/schemas/config-description-1.0.0.xsd">
 
 	<config-description uri="system:thingactiontools">
-		<parameter name="enabled" type="boolean">
-			<label>Enabled</label>
-			<description>Offers the actions of Things as tools, so AI models, MCP clients and voice commands can call them, e.g.
-				to reboot a device or to send a message. Only administrators can use them, and only if Full Access is turned on in
-				the Assistant Access settings.</description>
-			<default>false</default>
-		</parameter>
 		<parameter name="things" type="text" multiple="true">
 			<context>thing</context>
 			<label>Things</label>
-			<description>Only offers the actions of these Things. Leave it empty to offer the actions of all Things.</description>
+			<description>Only offers the actions of these Things. Leave it empty to offer the actions of all Things. The
+				Assistant Access settings choose who may use them.</description>
 		</parameter>
 	</config-description>
 

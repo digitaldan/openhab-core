@@ -49,6 +49,31 @@
 							"value": "risky"
 						}
 					]
+				},
+				{
+					"name": "access",
+					"type": "TEXT",
+					"label": "Who may use it",
+					"description": "who may use the tool. Leave it empty to use the setting of the group \"Rules as tools\" in the Assistant Access settings. Nobody can use the tool while that group is set to nobody.",
+					"required": false,
+					"options": [
+						{
+							"label": "Nobody",
+							"value": "OFF"
+						},
+						{
+							"label": "Everyone",
+							"value": "EVERYONE"
+						},
+						{
+							"label": "Users who are logged in",
+							"value": "USERS"
+						},
+						{
+							"label": "Administrators",
+							"value": "ADMINISTRATORS"
+						}
+					]
 				}
 			],
 			"outputs": [

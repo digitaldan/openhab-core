@@ -101,10 +101,10 @@ import org.openhab.core.storage.StorageService;
 import org.openhab.core.test.java.JavaOSGiTest;
 import org.openhab.core.thing.ThingRegistry;
 import org.openhab.core.tool.Tool;
-import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolExecutor;
+import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolRegistry;
 import org.openhab.core.tool.ToolSource;
 import org.slf4j.Logger;
@@ -774,7 +774,7 @@ public class AutomationIntegrationTest extends JavaOSGiTest {
         Tool tool = Objects.requireNonNull(toolRegistry.get(toolUID));
         assertThat(tool.getDescription(null), is("Plays a station"));
         assertThat(tool.getSentences(null), contains("play {station}"));
-        assertThat(tool.getAccess(), is(ToolAccess.LIMITED));
+        assertThat(tool.getGroup(), is(ToolGroupRegistry.RULE_TOOLS));
         assertThat(toolExecutor.call(toolUID, Map.of("station", "Jazz"), TOOL_CONTEXT, false),
                 is(new ToolExecutor.Outcome(ToolExecutor.Outcome.Status.DONE, "Playing Jazz")));
 

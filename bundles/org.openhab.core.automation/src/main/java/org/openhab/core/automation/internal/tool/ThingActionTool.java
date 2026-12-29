@@ -42,10 +42,10 @@ import org.openhab.core.thing.ThingUID;
 import org.openhab.core.thing.binding.ThingActions;
 import org.openhab.core.thing.binding.ThingHandler;
 import org.openhab.core.tool.Tool;
-import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolEffect;
 import org.openhab.core.tool.ToolException;
+import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolInput;
 import org.openhab.core.tool.ToolInputType;
 import org.osgi.framework.FrameworkUtil;
@@ -204,9 +204,8 @@ class ThingActionTool implements Tool {
     }
 
     @Override
-    public ToolAccess getAccess() {
-        // Actions talk to the device directly, so Item permissions cannot restrict them.
-        return ToolAccess.FULL;
+    public @Nullable String getGroup() {
+        return ToolGroupRegistry.THING_ACTIONS;
     }
 
     @Override

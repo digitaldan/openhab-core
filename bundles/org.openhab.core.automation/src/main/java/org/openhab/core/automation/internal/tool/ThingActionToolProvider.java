@@ -15,12 +15,12 @@ package org.openhab.core.automation.internal.tool;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -33,7 +33,6 @@ import org.openhab.core.automation.type.ActionType;
 import org.openhab.core.automation.type.Input;
 import org.openhab.core.automation.util.ActionInputsHelper;
 import org.openhab.core.common.registry.AbstractProvider;
-import org.openhab.core.config.core.ConfigParser;
 import org.openhab.core.config.core.ConfigurableService;
 import org.openhab.core.i18n.LocaleProvider;
 import org.openhab.core.thing.ThingUID;
@@ -41,6 +40,7 @@ import org.openhab.core.thing.binding.ThingActions;
 import org.openhab.core.thing.binding.ThingActionsScope;
 import org.openhab.core.thing.binding.ThingHandler;
 import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolProvider;
 import org.osgi.framework.Constants;
 import org.osgi.service.component.annotations.Activate;
@@ -53,10 +53,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * The {@link ThingActionToolProvider} provides a {@link ThingActionTool} for each action of a Thing, once Thing action
- * tools are turned on in its configuration. The tools can be limited to the actions of some Things.
- * <p>
- * The tools need full access. To share an action with all users, call it in a rule that is offered as a tool.
+ * The {@link ThingActionToolProvider} provides a {@link ThingActionTool} for each action of a Thing. The tools can be
+ * limited to the actions of some Things. An administrator chooses who may use them, see
+ * {@link ToolGroupRegistry#THING_ACTIONS}.
  *
  * @author Dan Cunningham - Initial contribution
  */
@@ -68,6 +67,8 @@ public class ThingActionToolProvider extends AbstractProvider<Tool> implements T
 
     static final String CONFIGURATION_PID = "org.openhab.thingactiontools";
     static final String CONFIG_URI = "system:thingactiontools";
+    /** The UIDs of the Things whose actions are offered. If empty, the actions of all Things are offered. */
+    static final String CONFIG_THINGS = "things";
 
     private final Logger logger = LoggerFactory.getLogger(ThingActionToolProvider.class);
 
@@ -78,7 +79,6 @@ public class ThingActionToolProvider extends AbstractProvider<Tool> implements T
 
     // The tools of all Thing actions, whether they are offered or not.
     private final Map<ThingActions, List<ThingActionTool>> toolsByActions = new LinkedHashMap<>();
-    private boolean enabled;
     private Set<String> thingUIDs = Set.of();
     private volatile Map<String, ThingActionTool> offeredTools = Map.of();
 
@@ -100,13 +100,11 @@ public class ThingActionToolProvider extends AbstractProvider<Tool> implements T
 
     @Modified
     protected synchronized void modified(Map<String, Object> config) {
-        Map<String, @Nullable Object> properties = new HashMap<>(config);
-        Config parsed = ConfigParser.configurationAs(properties, Config.class);
-        enabled = parsed != null && parsed.enabled();
-        List<String> things = parsed != null ? parsed.things() : null;
-        thingUIDs = things == null ? Set.of()
-                : things.stream().flatMap(entry -> Arrays.stream(entry.split(","))).map(String::trim)
-                        .filter(uid -> !uid.isEmpty()).collect(Collectors.toUnmodifiableSet());
+        Object things = config.get(CONFIG_THINGS);
+        Stream<?> entries = things instanceof Collection<?> collection ? collection.stream()
+                : Stream.ofNullable(things);
+        thingUIDs = entries.map(String::valueOf).flatMap(entry -> Arrays.stream(entry.split(","))).map(String::trim)
+                .filter(uid -> !uid.isEmpty()).collect(Collectors.toUnmodifiableSet());
         updateOfferedTools();
     }
 
@@ -182,12 +180,10 @@ public class ThingActionToolProvider extends AbstractProvider<Tool> implements T
 
     private void updateOfferedTools() {
         Map<String, ThingActionTool> tools = new LinkedHashMap<>();
-        if (enabled) {
-            for (List<ThingActionTool> actionTools : toolsByActions.values()) {
-                for (ThingActionTool tool : actionTools) {
-                    if (thingUIDs.isEmpty() || thingUIDs.contains(tool.getThingUID().getAsString())) {
-                        tools.putIfAbsent(tool.getUID(), tool);
-                    }
+        for (List<ThingActionTool> actionTools : toolsByActions.values()) {
+            for (ThingActionTool tool : actionTools) {
+                if (thingUIDs.isEmpty() || thingUIDs.contains(tool.getThingUID().getAsString())) {
+                    tools.putIfAbsent(tool.getUID(), tool);
                 }
             }
         }
@@ -208,14 +204,5 @@ public class ThingActionToolProvider extends AbstractProvider<Tool> implements T
                 notifyListenersAboutUpdatedElement(oldTool, tool);
             }
         }
-    }
-
-    /**
-     * The {@link Config} record holds the configuration of the {@link ThingActionToolProvider}.
-     *
-     * @param enabled whether Thing actions are offered as tools
-     * @param things the UIDs of the Things whose actions are offered; if empty, the actions of all Things are offered
-     */
-    private record Config(boolean enabled, @Nullable List<String> things) {
     }
 }

@@ -18,6 +18,7 @@ import static org.mockito.Mockito.*;
 
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -28,6 +29,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.openhab.core.automation.Rule;
@@ -45,6 +47,7 @@ import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolDeclinedException;
 import org.openhab.core.tool.ToolEffect;
 import org.openhab.core.tool.ToolException;
+import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolInput;
 import org.openhab.core.tool.ToolInputType;
 import org.openhab.core.tool.ToolSource;
@@ -135,12 +138,31 @@ public class ToolCallTriggerHandlerTest {
         assertEquals("unnamed", tool.getLabel(null));
         assertEquals("Does something", tool.getDescription(null));
         assertEquals(ToolEffect.CHANGE, tool.getEffect());
-        assertEquals(ToolAccess.LIMITED, tool.getAccess());
     }
 
     @Test
     public void rejectsAnUnknownEffect() {
         assertThrows(IllegalArgumentException.class, () -> createHandler(Map.of("effect", "dangerous")));
+    }
+
+    @Test
+    public void usesTheAccessOfTheGroupByDefault() {
+        assertEquals(ToolGroupRegistry.RULE_TOOLS, createTool(Map.of()).getGroup());
+        assertNull(createTool(Map.of()).getAccess());
+        assertNull(createTool(Map.of("access", " ")).getAccess());
+    }
+
+    @ParameterizedTest
+    @EnumSource(ToolAccess.class)
+    public void hasTheAccessOfTheTrigger(ToolAccess access) {
+        assertEquals(access, createTool(Map.of("access", access.name())).getAccess());
+        assertEquals(access, createTool(Map.of("access", access.name().toLowerCase(Locale.ROOT))).getAccess());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "everybody", "false", "[EVERYONE]", "EVERYONE, USERS" })
+    public void isOffWhenItsAccessIsUnknown(String access) {
+        assertEquals(ToolAccess.OFF, createTool(Map.of("access", access)).getAccess());
     }
 
     @Test

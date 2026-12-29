@@ -52,8 +52,8 @@ import org.openhab.core.thing.ThingTypeUID;
 import org.openhab.core.thing.binding.ThingHandler;
 import org.openhab.core.thing.binding.builder.ThingBuilder;
 import org.openhab.core.tool.Tool;
-import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolEffect;
+import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolInput;
 import org.openhab.core.tool.ToolInputType;
 
@@ -103,53 +103,36 @@ public class ThingActionToolProviderTest {
     }
 
     @Test
-    public void toolsAreOnlyOfferedWhenEnabled() {
-        provider.addThingActions(actions1);
-        provider.activate(Map.of());
-        assertThat(provider.getAll(), is(empty()));
-
-        provider.modified(Map.of("enabled", true));
-        assertThat(provider.getAll(), hasSize(5));
-        verify(listenerMock, times(5)).added(eq(provider), any(Tool.class));
-
-        provider.modified(Map.of("enabled", "false"));
-        assertThat(provider.getAll(), is(empty()));
-        verify(listenerMock, times(5)).removed(eq(provider), any(Tool.class));
-    }
-
-    @Test
     public void toolsCanBeLimitedToSomeThings() {
+        provider.activate(Map.of("things", List.of(THING2)));
         provider.addThingActions(actions1);
         provider.addThingActions(actions2);
-
-        provider.activate(Map.of("enabled", true, "things", List.of(THING2)));
         assertEquals(List.of(THING2), thingUIDs());
 
-        provider.modified(Map.of("enabled", true, "things", THING1 + ", " + THING2));
+        provider.modified(Map.of("things", THING1 + ", " + THING2));
         assertThat(thingUIDs(), containsInAnyOrder(THING1, THING2));
 
-        provider.modified(Map.of("enabled", true, "things", List.of(THING1)));
+        provider.modified(Map.of("things", List.of(THING1)));
         assertEquals(List.of(THING1), thingUIDs());
         verify(listenerMock, times(5)).removed(eq(provider), any(Tool.class));
 
-        provider.modified(Map.of("enabled", true));
+        provider.modified(Map.of());
         assertThat(thingUIDs(), containsInAnyOrder(THING1, THING2));
     }
 
     @Test
-    public void toolsAlwaysNeedFullAccess() {
+    public void toolsBelongToTheThingActions() {
         provider.addThingActions(actions1);
-        provider.activate(Map.of("enabled", true));
-        assertTrue(provider.getAll().stream().allMatch(tool -> tool.getAccess() == ToolAccess.FULL));
+        provider.activate(Map.of());
 
-        provider.modified(Map.of("enabled", true, "things", List.of(THING1)));
         assertThat(provider.getAll(), hasSize(5));
-        assertTrue(provider.getAll().stream().allMatch(tool -> tool.getAccess() == ToolAccess.FULL));
+        assertTrue(provider.getAll().stream()
+                .allMatch(tool -> ToolGroupRegistry.THING_ACTIONS.equals(tool.getGroup()) && tool.getAccess() == null));
     }
 
     @Test
     public void toolsFollowThingActions() {
-        provider.activate(Map.of("enabled", true));
+        provider.activate(Map.of());
 
         provider.addThingActions(actions1);
         assertThat(provider.getAll(), hasSize(5));
@@ -169,7 +152,7 @@ public class ThingActionToolProviderTest {
 
     @Test
     public void toolUidContainsThingAndModuleType() throws NoSuchMethodException {
-        provider.activate(Map.of("enabled", true));
+        provider.activate(Map.of());
         provider.addThingActions(actions1);
 
         Method method = TestThingActions.class.getMethod("reboot");
@@ -185,7 +168,7 @@ public class ThingActionToolProviderTest {
 
     @Test
     public void unsupportedAndHiddenActionsAreSkipped() {
-        provider.activate(Map.of("enabled", true));
+        provider.activate(Map.of());
         provider.addThingActions(actions1);
 
         List<String> uids = provider.getAll().stream().map(Tool::getUID).toList();
@@ -196,7 +179,7 @@ public class ThingActionToolProviderTest {
 
     @Test
     public void inputTypesAreMapped() {
-        provider.activate(Map.of("enabled", true));
+        provider.activate(Map.of());
         provider.addThingActions(actions1);
 
         assertEquals(List.of(new ToolInput("text", ToolInputType.STRING, "The text to send", true),
