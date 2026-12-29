@@ -13,14 +13,12 @@
 package org.openhab.core.automation.internal.tool;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -33,19 +31,15 @@ import org.openhab.core.automation.type.ActionType;
 import org.openhab.core.automation.type.Input;
 import org.openhab.core.automation.util.ActionInputsHelper;
 import org.openhab.core.common.registry.AbstractProvider;
-import org.openhab.core.config.core.ConfigurableService;
 import org.openhab.core.i18n.LocaleProvider;
 import org.openhab.core.thing.ThingUID;
 import org.openhab.core.thing.binding.ThingActions;
 import org.openhab.core.thing.binding.ThingActionsScope;
 import org.openhab.core.thing.binding.ThingHandler;
 import org.openhab.core.tool.Tool;
-import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolProvider;
-import org.osgi.framework.Constants;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
-import org.osgi.service.component.annotations.Modified;
 import org.osgi.service.component.annotations.Reference;
 import org.osgi.service.component.annotations.ReferenceCardinality;
 import org.osgi.service.component.annotations.ReferencePolicy;
@@ -53,22 +47,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * The {@link ThingActionToolProvider} provides a {@link ThingActionTool} for each action of a Thing. The tools can be
- * limited to the actions of some Things. An administrator chooses who may use them, see
- * {@link ToolGroupRegistry#THING_ACTIONS}.
+ * The {@link ThingActionToolProvider} provides a {@link ThingActionTool} for each action of a Thing. An administrator
+ * chooses for each Thing who may use its actions, see {@link ThingActionToolGroupProvider}.
  *
  * @author Dan Cunningham - Initial contribution
  */
 @NonNullByDefault
-@Component(service = ToolProvider.class, immediate = true, configurationPid = ThingActionToolProvider.CONFIGURATION_PID, //
-        property = Constants.SERVICE_PID + "=" + ThingActionToolProvider.CONFIGURATION_PID)
-@ConfigurableService(category = "system", label = "Thing Action Tools", description_uri = ThingActionToolProvider.CONFIG_URI)
+@Component(service = ToolProvider.class, immediate = true)
 public class ThingActionToolProvider extends AbstractProvider<Tool> implements ToolProvider {
-
-    static final String CONFIGURATION_PID = "org.openhab.thingactiontools";
-    static final String CONFIG_URI = "system:thingactiontools";
-    /** The UIDs of the Things whose actions are offered. If empty, the actions of all Things are offered. */
-    static final String CONFIG_THINGS = "things";
 
     private final Logger logger = LoggerFactory.getLogger(ThingActionToolProvider.class);
 
@@ -76,36 +62,22 @@ public class ThingActionToolProvider extends AbstractProvider<Tool> implements T
     private final ActionInputsHelper actionInputsHelper;
     private final ModuleTypeI18nService moduleTypeI18nService;
     private final LocaleProvider localeProvider;
+    private final ThingActionToolGroupProvider groupProvider;
 
-    // The tools of all Thing actions, whether they are offered or not.
     private final Map<ThingActions, List<ThingActionTool>> toolsByActions = new LinkedHashMap<>();
-    private Set<String> thingUIDs = Set.of();
-    private volatile Map<String, ThingActionTool> offeredTools = Map.of();
+    private volatile Map<String, ThingActionTool> currentTools = Map.of();
 
     @Activate
     public ThingActionToolProvider(final @Reference AnnotationActionModuleTypeHelper moduleTypeHelper,
             final @Reference ActionInputsHelper actionInputsHelper,
             final @Reference ModuleTypeI18nService moduleTypeI18nService,
-            final @Reference LocaleProvider localeProvider) {
+            final @Reference LocaleProvider localeProvider,
+            final @Reference ThingActionToolGroupProvider groupProvider) {
         this.moduleTypeHelper = moduleTypeHelper;
         this.actionInputsHelper = actionInputsHelper;
         this.moduleTypeI18nService = moduleTypeI18nService;
         this.localeProvider = localeProvider;
-    }
-
-    @Activate
-    protected void activate(Map<String, Object> config) {
-        modified(config);
-    }
-
-    @Modified
-    protected synchronized void modified(Map<String, Object> config) {
-        Object things = config.get(CONFIG_THINGS);
-        Stream<?> entries = things instanceof Collection<?> collection ? collection.stream()
-                : Stream.ofNullable(things);
-        thingUIDs = entries.map(String::valueOf).flatMap(entry -> Arrays.stream(entry.split(","))).map(String::trim)
-                .filter(uid -> !uid.isEmpty()).collect(Collectors.toUnmodifiableSet());
-        updateOfferedTools();
+        this.groupProvider = groupProvider;
     }
 
     @Reference(cardinality = ReferenceCardinality.MULTIPLE, policy = ReferencePolicy.DYNAMIC)
@@ -113,19 +85,19 @@ public class ThingActionToolProvider extends AbstractProvider<Tool> implements T
         List<ThingActionTool> tools = createTools(actions);
         synchronized (this) {
             toolsByActions.put(actions, tools);
-            updateOfferedTools();
+            updateTools();
         }
     }
 
     protected synchronized void removeThingActions(ThingActions actions) {
         if (toolsByActions.remove(actions) != null) {
-            updateOfferedTools();
+            updateTools();
         }
     }
 
     @Override
     public Collection<Tool> getAll() {
-        return List.copyOf(offeredTools.values());
+        return List.copyOf(currentTools.values());
     }
 
     private List<ThingActionTool> createTools(ThingActions actions) {
@@ -178,18 +150,18 @@ public class ThingActionToolProvider extends AbstractProvider<Tool> implements T
         return mappings;
     }
 
-    private void updateOfferedTools() {
+    private void updateTools() {
         Map<String, ThingActionTool> tools = new LinkedHashMap<>();
         for (List<ThingActionTool> actionTools : toolsByActions.values()) {
             for (ThingActionTool tool : actionTools) {
-                if (thingUIDs.isEmpty() || thingUIDs.contains(tool.getThingUID().getAsString())) {
-                    tools.putIfAbsent(tool.getUID(), tool);
-                }
+                tools.putIfAbsent(tool.getUID(), tool);
             }
         }
-        Map<String, ThingActionTool> oldTools = offeredTools;
-        offeredTools = Map.copyOf(tools);
+        Map<String, ThingActionTool> oldTools = currentTools;
+        currentTools = Map.copyOf(tools);
 
+        Set<ThingUID> thingUIDs = getThingUIDs(tools);
+        thingUIDs.forEach(groupProvider::add);
         // Listeners are notified while holding the lock, so they get the changes in the order they were made.
         for (ThingActionTool oldTool : oldTools.values()) {
             if (!tools.containsKey(oldTool.getUID())) {
@@ -204,5 +176,10 @@ public class ThingActionToolProvider extends AbstractProvider<Tool> implements T
                 notifyListenersAboutUpdatedElement(oldTool, tool);
             }
         }
+        getThingUIDs(oldTools).stream().filter(uid -> !thingUIDs.contains(uid)).forEach(groupProvider::remove);
+    }
+
+    private static Set<ThingUID> getThingUIDs(Map<String, ThingActionTool> tools) {
+        return tools.values().stream().map(ThingActionTool::getThingUID).collect(Collectors.toSet());
     }
 }

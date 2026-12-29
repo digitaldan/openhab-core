@@ -99,6 +99,18 @@ public interface Tool extends Identifiable<String> {
     }
 
     /**
+     * Returns the name under which openHAB stores who may use this tool, so that administrators can choose it for the
+     * tool itself with {@link ToolGroupRegistry#setToolAccess}. It has to stay the same when the tool changes, as the
+     * tool would otherwise go back to the access of its group. Tools of a group with the same name share the access.
+     *
+     * @return the name, made of letters, digits, dots, dashes and underscores, or {@code null} if the tool can only
+     *         have the access from {@link #getAccess()}
+     */
+    default @Nullable String getAccessName() {
+        return null;
+    }
+
+    /**
      * Returns who may use this tool, if an administrator chose that for the tool itself, e.g. in the settings of a
      * rule.
      * It is only used if {@link ToolGroup#hasToolAccess()} is set, and nobody can use the tool while its group is

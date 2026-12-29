@@ -35,8 +35,6 @@ public interface ToolGroupRegistry extends Registry<ToolGroup, String> {
     String SCHEDULES = "schedules";
     /** Rules that can be called as a tool. */
     String RULE_TOOLS = "rule-tools";
-    /** The actions of Things. */
-    String THING_ACTIONS = "thing-actions";
     /** Reading and changing the configuration of Items, Things and links. */
     String MODEL = "model";
     /** Reading and changing rules. */
@@ -74,4 +72,33 @@ public interface ToolGroupRegistry extends Registry<ToolGroup, String> {
      * @throws IllegalStateException if the access could not be stored
      */
     void setAccess(ToolGroup group, @Nullable ToolAccess access);
+
+    /**
+     * Returns who may use a tool, if an administrator chose that for the tool itself. Nobody can use the tool while its
+     * group is {@link ToolAccess#OFF}.
+     *
+     * @param tool the tool
+     * @return the access, or {@code null} if the one of the group applies
+     */
+    @Nullable
+    ToolAccess getToolAccess(Tool tool);
+
+    /**
+     * Sets who may use a tool, see {@link Tool#getAccessName()}.
+     *
+     * @param tool the tool
+     * @param access the access, or {@code null} to use the one of the group
+     * @throws IllegalArgumentException if the access of the tool cannot be set
+     * @throws IllegalStateException if the access could not be stored
+     */
+    void setToolAccess(Tool tool, @Nullable ToolAccess access);
+
+    /**
+     * Removes the access of a group and of its tools. It is called after what the group stands for was deleted, so that
+     * something else with the same name does not get the access.
+     *
+     * @param groupUID the UID of the group, which does not have to exist any more
+     * @throws IllegalStateException if the change could not be stored
+     */
+    void removeAccess(String groupUID);
 }

@@ -57,10 +57,11 @@ public interface ToolGroup extends Identifiable<String> {
     String getDescription(@Nullable Locale locale);
 
     /**
-     * Returns the localized name of the add-on that provides the group. UIs show the groups of an add-on together.
+     * Returns the localized title of the section in which UIs show the group. For the groups of an add-on, it is the
+     * name of the add-on.
      *
-     * @param locale the locale to provide the name for, or {@code null} for the default locale
-     * @return the name, or {@code null} for the groups of openHAB itself
+     * @param locale the locale to provide the title for, or {@code null} for the default locale
+     * @return the title, or {@code null} for the general groups of openHAB itself
      */
     default @Nullable String getSection(@Nullable Locale locale) {
         return null;
@@ -87,7 +88,8 @@ public interface ToolGroup extends Identifiable<String> {
     }
 
     /**
-     * Returns whether a tool of the group can have an access of its own, see {@link Tool#getAccess()}.
+     * Returns whether a tool of the group can have an access of its own, see {@link Tool#getAccess()} and
+     * {@link Tool#getAccessName()}.
      *
      * @return {@code true} if the access of a tool replaces the one of the group
      */

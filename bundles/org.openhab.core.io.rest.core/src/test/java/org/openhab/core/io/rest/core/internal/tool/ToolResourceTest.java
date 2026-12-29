@@ -87,6 +87,12 @@ public class ToolResourceTest {
             return uid == null ? BUNDLE : groups.get(uid);
         });
         when(toolGroupRegistry.getAccess(any())).thenReturn(ToolAccess.USERS);
+        when(toolGroupRegistry.getToolAccess(any())).thenAnswer(invocation -> {
+            Tool tool = invocation.getArgument(0);
+            return "rule-tools".equals(tool.getGroup()) ? tool.getAccess() : null;
+        });
+        when(toolRegistry.get(any())).thenAnswer(invocation -> tools.stream()
+                .filter(tool -> tool.getUID().equals(invocation.getArgument(0))).findFirst().orElse(null));
         when(toolRegistry.getAll()).thenAnswer(invocation -> List.copyOf(tools));
     }
 
@@ -110,11 +116,12 @@ public class ToolResourceTest {
         tools.add(new TestTool("rule:movie", "Movie mode", "rule-tools", ToolAccess.USERS));
         tools.add(new TestTool("rule:alarm", "alarm", "rule-tools", null));
 
-        assertEquals(JsonParser.parseString("""
-                { "uid": "rule-tools", "label": "Rules as tools", "description": "en", "access": "USERS",
-                  "defaultAccess": "EVERYONE", "administratorsOnly": false, "toolAccess": true, "tools": [
-                    { "uid": "rule:alarm", "label": "alarm", "effect": "CHANGE" },
-                    { "uid": "rule:movie", "label": "Movie mode", "effect": "CHANGE", "access": "USERS" } ] }"""),
+        assertEquals(JsonParser.parseString(
+                """
+                        { "uid": "rule-tools", "label": "Rules as tools", "description": "en", "access": "USERS",
+                          "defaultAccess": "EVERYONE", "administratorsOnly": false, "toolAccess": true, "tools": [
+                            { "uid": "rule:alarm", "label": "alarm", "effect": "CHANGE", "accessEditable": false },
+                            { "uid": "rule:movie", "label": "Movie mode", "effect": "CHANGE", "access": "USERS", "accessEditable": false } ] }"""),
                 getGroup("rule-tools"));
     }
 
@@ -213,6 +220,32 @@ public class ToolResourceTest {
         verify(toolGroupRegistry).setAccess(GENERAL, null);
     }
 
+    @Test
+    public void accessOfAToolIsSetAndReset() throws IOException {
+        Tool tool = new TestTool("thing-action:a", "Reboot", "rule-tools", null, "reboot");
+        tools.add(tool);
+        assertTrue(getGroup("rule-tools").getAsJsonArray("tools").get(0).getAsJsonObject().get("accessEditable")
+                .getAsBoolean());
+
+        assertEquals(200, status(resource.setToolAccess("thing-action:a", "USERS")));
+        verify(toolGroupRegistry).setToolAccess(tool, ToolAccess.USERS);
+        assertEquals(200, status(resource.resetToolAccess("thing-action:a")));
+        verify(toolGroupRegistry).setToolAccess(tool, null);
+        assertEquals(400, status(resource.setToolAccess("thing-action:a", "everybody")));
+        assertEquals(404, status(resource.setToolAccess("missing", "USERS")));
+        assertEquals(404, status(resource.resetToolAccess("missing")));
+    }
+
+    @Test
+    public void accessOfAToolThatCannotBeSetIsRefused() {
+        Tool tool = new TestTool("time", "Time", "general", null);
+        tools.add(tool);
+        doThrow(new IllegalArgumentException()).when(toolGroupRegistry).setToolAccess(eq(tool), any());
+
+        assertEquals(400, status(resource.setToolAccess("time", "USERS")));
+        assertEquals(400, status(resource.resetToolAccess("time")));
+    }
+
     private static int status(Response response) {
         try (response) {
             return response.getStatus();
@@ -282,8 +315,17 @@ public class ToolResourceTest {
         }
     }
 
-    private record TestTool(String uid, String label, @Nullable String group,
-            @Nullable ToolAccess access) implements Tool {
+    private record TestTool(String uid, String label, @Nullable String group, @Nullable ToolAccess access,
+            @Nullable String accessName) implements Tool {
+
+        TestTool(String uid, String label, @Nullable String group, @Nullable ToolAccess access) {
+            this(uid, label, group, access, null);
+        }
+
+        @Override
+        public @Nullable String getAccessName() {
+            return accessName;
+        }
 
         @Override
         public String getUID() {

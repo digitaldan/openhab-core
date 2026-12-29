@@ -53,8 +53,8 @@ public class ToolPermissionsImpl implements ToolPermissions {
             return Decision.DENY;
         }
         ToolAccess access = groups.getAccess(group);
-        if (access != ToolAccess.OFF && group.hasToolAccess() && !group.isAdministratorsOnly()) {
-            access = Objects.requireNonNullElse(tool.getAccess(), access);
+        if (access != ToolAccess.OFF) {
+            access = Objects.requireNonNullElse(groups.getToolAccess(tool), access);
         }
         if (!isAllowed(access, caller)) {
             return Decision.DENY;

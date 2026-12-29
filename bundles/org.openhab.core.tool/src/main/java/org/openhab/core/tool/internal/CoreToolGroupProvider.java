@@ -52,7 +52,6 @@ public class CoreToolGroupProvider extends AbstractProvider<ToolGroup> implement
                 new Group(GENERAL, ToolAccess.EVERYONE, false, false), //
                 new Group(SCHEDULES, ToolAccess.EVERYONE, false, false), //
                 new Group(RULE_TOOLS, ToolAccess.EVERYONE, false, true), //
-                new Group(THING_ACTIONS, ToolAccess.OFF, false, false), //
                 new Group(MODEL, ToolAccess.OFF, true, false), //
                 new Group(RULES, ToolAccess.OFF, true, false));
     }
@@ -94,6 +93,11 @@ public class CoreToolGroupProvider extends AbstractProvider<ToolGroup> implement
         @Override
         public String getDescription(@Nullable Locale locale) {
             return text(uid, "description", locale);
+        }
+
+        @Override
+        public @Nullable String getSection(@Nullable Locale locale) {
+            return RULE_TOOLS.equals(uid) ? text(uid, "section", locale) : null;
         }
 
         @Override

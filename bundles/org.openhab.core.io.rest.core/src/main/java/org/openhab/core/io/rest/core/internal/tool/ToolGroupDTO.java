@@ -27,7 +27,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
  *
  * @author Dan Cunningham - Initial contribution
  *
- * @param section the name of the add-on that provides the group, or {@code null} for the groups of openHAB itself
+ * @param section the title of the section to show the group in, or {@code null} for the general groups
  * @param toolAccess whether a tool of the group can have an access of its own
  */
 @Schema(name = "ToolGroup")
@@ -45,10 +45,12 @@ public record ToolGroupDTO(@Schema(requiredMode = Schema.RequiredMode.REQUIRED) 
      * A DTO representing a tool of the group.
      *
      * @param access the access of the tool itself, or {@code null} if it has the one of the group
+     * @param accessEditable whether the access of the tool itself can be set with the REST API of the tools
      */
     @Schema(name = "ToolGroupTool")
     public record ToolDTO(@Schema(requiredMode = Schema.RequiredMode.REQUIRED) String uid,
             @Schema(requiredMode = Schema.RequiredMode.REQUIRED) String label,
-            @Schema(requiredMode = Schema.RequiredMode.REQUIRED) ToolEffect effect, @Nullable ToolAccess access) {
+            @Schema(requiredMode = Schema.RequiredMode.REQUIRED) ToolEffect effect, @Nullable ToolAccess access,
+            @Schema(requiredMode = Schema.RequiredMode.REQUIRED) boolean accessEditable) {
     }
 }

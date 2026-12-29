@@ -81,8 +81,8 @@ public class ThingActionToolTest {
 
         ActionInputsHelper actionInputsHelper = new ActionInputsHelper(timeZoneProviderMock, unitProviderMock);
         provider = new ThingActionToolProvider(new AnnotationActionModuleTypeHelper(actionInputsHelper),
-                actionInputsHelper, moduleTypeI18nServiceMock, localeProviderMock);
-        provider.activate(Map.of("enabled", true));
+                actionInputsHelper, moduleTypeI18nServiceMock, localeProviderMock,
+                mock(ThingActionToolGroupProvider.class));
         provider.addThingActions(actions);
     }
 

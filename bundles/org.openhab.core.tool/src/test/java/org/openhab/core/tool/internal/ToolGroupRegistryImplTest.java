@@ -19,6 +19,7 @@ import static org.mockito.Mockito.*;
 import java.io.IOException;
 import java.util.Dictionary;
 import java.util.Hashtable;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -28,6 +29,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.openhab.core.tool.Tool;
 import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolGroup;
 
@@ -41,6 +43,7 @@ public class ToolGroupRegistryImplTest {
 
     private static final ToolGroup LIGHTS = new TestGroup("lights", ToolAccess.EVERYONE);
     private static final ToolGroup SCRIPTS = new TestGroup("scripts", ToolAccess.OFF, true, false);
+    private static final ToolGroup THINGS = new TestGroup("things", ToolAccess.OFF, false, true);
 
     @Test
     public void usesTheDefaultAccessUntilOneIsChosen() {
@@ -116,10 +119,73 @@ public class ToolGroupRegistryImplTest {
     }
 
     @Test
+    public void accessOfAToolIsStoredNextToTheOneOfItsGroup() throws IOException {
+        TestGroupRegistry registry = new TestGroupRegistry(Map.of("things", "USERS"), THINGS);
+        when(registry.configuration.getProperties()).thenReturn(new Hashtable<>(Map.of("things", "USERS")));
+        Tool reboot = tool("things", "test.reboot");
+        assertNull(registry.getToolAccess(reboot));
+
+        registry.setToolAccess(reboot, ToolAccess.ADMINISTRATORS);
+
+        assertEquals(ToolAccess.ADMINISTRATORS, registry.getToolAccess(reboot));
+        assertNull(registry.getToolAccess(tool("things", "test.send")));
+        assertEquals(ToolAccess.USERS, registry.getAccess(THINGS));
+        assertEquals(Map.of("things", "USERS", "things..test.reboot", "ADMINISTRATORS"), stored(registry));
+
+        registry.setToolAccess(reboot, null);
+        assertNull(registry.getToolAccess(reboot));
+    }
+
+    @Test
+    public void nobodyCanUseAToolWithAnInvalidAccess() {
+        TestGroupRegistry registry = new TestGroupRegistry(Map.of("things..test.reboot", "all"), THINGS);
+
+        assertEquals(ToolAccess.OFF, registry.getToolAccess(tool("things", "test.reboot")));
+    }
+
+    @Test
+    public void accessOfAToolCannotBeSetWhereItDoesNotCount() throws IOException {
+        TestGroupRegistry registry = new TestGroupRegistry(Map.of("lights..on", "EVERYONE", "admin..on", "EVERYONE"),
+                THINGS, LIGHTS, new TestGroup("admin", ToolAccess.OFF, true, true));
+
+        for (Tool tool : List.of(tool("lights", "on"), tool("admin", "on"), tool("unknown", "on"),
+                TestTool.inGroup("things"), tool("things", "a:b"))) {
+            assertThrows(IllegalArgumentException.class, () -> registry.setToolAccess(tool, ToolAccess.USERS));
+            assertNull(registry.getToolAccess(tool));
+        }
+        verify(registry.configuration, never()).update(any());
+    }
+
+    @Test
+    public void removeAccessAlsoRemovesTheOneOfTheTools() throws IOException {
+        Map<String, Object> config = Map.of("things", "USERS", "Things..test.reboot", "OFF", "things.b", "USERS");
+        TestGroupRegistry registry = new TestGroupRegistry(config, THINGS);
+        when(registry.configuration.getProperties()).thenReturn(new Hashtable<>(config));
+
+        registry.removeAccess("unknown");
+        verify(registry.configuration, never()).update(any());
+
+        registry.removeAccess("things");
+        assertEquals(ToolAccess.OFF, registry.getAccess(THINGS));
+        assertNull(registry.getToolAccess(tool("things", "test.reboot")));
+        assertEquals(Map.of("things.b", "USERS"), stored(registry));
+    }
+
+    private static Tool tool(String group, String accessName) {
+        Tool tool = mock(Tool.class);
+        when(tool.getGroup()).thenReturn(group);
+        when(tool.getAccessName()).thenReturn(accessName);
+        when(tool.getUID()).thenReturn(accessName);
+        return tool;
+    }
+
+    @Test
     public void groupsWithAnInvalidUidAreLeftOut() {
-        TestGroupRegistry registry = new TestGroupRegistry(Map.of(), new TestGroup("a:b", ToolAccess.EVERYONE), LIGHTS);
+        TestGroupRegistry registry = new TestGroupRegistry(Map.of(), new TestGroup("a:b", ToolAccess.EVERYONE), LIGHTS,
+                new TestGroup("a..b", ToolAccess.EVERYONE));
 
         assertNull(registry.get("a:b"));
+        assertNull(registry.get("a..b"));
         assertEquals(LIGHTS, registry.get("lights"));
     }
 

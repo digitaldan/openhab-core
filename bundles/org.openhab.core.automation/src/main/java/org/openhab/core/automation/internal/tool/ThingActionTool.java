@@ -45,7 +45,6 @@ import org.openhab.core.tool.Tool;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolEffect;
 import org.openhab.core.tool.ToolException;
-import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolInput;
 import org.openhab.core.tool.ToolInputType;
 import org.osgi.framework.FrameworkUtil;
@@ -205,7 +204,15 @@ class ThingActionTool implements Tool {
 
     @Override
     public @Nullable String getGroup() {
-        return ToolGroupRegistry.THING_ACTIONS;
+        return ThingActionToolGroupProvider.uid(thingUID);
+    }
+
+    @Override
+    public @Nullable String getAccessName() {
+        // The rest of the UID changes with the inputs of the action.
+        String actionUID = actionType.getUID();
+        int end = actionUID.indexOf('#');
+        return end < 0 ? actionUID : actionUID.substring(0, end);
     }
 
     @Override

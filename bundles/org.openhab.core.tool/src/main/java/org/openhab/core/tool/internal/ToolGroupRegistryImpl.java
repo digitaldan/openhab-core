@@ -13,6 +13,7 @@
 package org.openhab.core.tool.internal;
 
 import java.io.IOException;
+import java.util.Collections;
 import java.util.Dictionary;
 import java.util.Hashtable;
 import java.util.Locale;
@@ -21,6 +22,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -44,7 +46,9 @@ import org.slf4j.LoggerFactory;
 
 /**
  * The {@link ToolGroupRegistryImpl} keeps the access of the groups in the configuration
- * {@value #CONFIGURATION_PID}, which has the UID of a group as key and a {@link ToolAccess} as value.
+ * {@value #CONFIGURATION_PID}, which has the UID of a group as key and a {@link ToolAccess} as value. The key for a
+ * tool
+ * with an access of its own is the UID of its group, {@value #TOOL_SEPARATOR} and {@link Tool#getAccessName()}.
  *
  * @author Dan Cunningham - Initial contribution
  */
@@ -57,13 +61,15 @@ public class ToolGroupRegistryImpl extends AbstractRegistry<ToolGroup, String, T
     /** Starts the UID of the group for the tools of a bundle that do not name a group. */
     static final String BUNDLE_GROUP_PREFIX = "bundle.";
 
+    /** Is not allowed in the UID of a group, so a tool and a group never have the same key. */
+    static final String TOOL_SEPARATOR = "..";
+
     private static final Pattern VALID_UID = Pattern.compile("[a-zA-Z0-9_.-]+");
 
     private final Logger logger = LoggerFactory.getLogger(ToolGroupRegistryImpl.class);
     private final ConfigurationAdmin configurationAdmin;
-    private final Set<String> reportedGroups = ConcurrentHashMap.newKeySet();
-    // The keys of a configuration are not case-sensitive.
-    private volatile Map<String, String> accessByGroup = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    private final Set<String> reportedKeys = ConcurrentHashMap.newKeySet();
+    private volatile Map<String, String> accessByKey = newAccessMap();
 
     @Activate
     public ToolGroupRegistryImpl(final @Reference ConfigurationAdmin configurationAdmin, Map<String, Object> config) {
@@ -74,16 +80,16 @@ public class ToolGroupRegistryImpl extends AbstractRegistry<ToolGroup, String, T
 
     @Modified
     protected final void modified(Map<String, Object> config) {
-        Map<String, String> newAccess = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        Map<String, String> newAccess = newAccessMap();
         config.forEach((key, value) -> newAccess.put(key, value.toString()));
-        accessByGroup = newAccess;
-        reportedGroups.clear();
+        accessByKey = newAccess;
+        reportedKeys.clear();
     }
 
     @Override
     protected void onAddElement(ToolGroup element) throws IllegalArgumentException {
         // The UID is a key in a configuration file.
-        if (!VALID_UID.matcher(element.getUID()).matches()) {
+        if (!VALID_UID.matcher(element.getUID()).matches() || element.getUID().contains(TOOL_SEPARATOR)) {
             throw new IllegalArgumentException("Invalid UID of a tool group: " + element.getUID());
         }
         // Groups that only differ in case would share their access.
@@ -105,51 +111,105 @@ public class ToolGroupRegistryImpl extends AbstractRegistry<ToolGroup, String, T
 
     @Override
     public ToolAccess getAccess(ToolGroup group) {
-        String value = accessByGroup.get(group.getUID());
-        ToolAccess access = group.getDefaultAccess();
-        if (value != null) {
-            try {
-                access = ToolAccess.valueOf(value.trim().toUpperCase(Locale.ROOT));
-            } catch (IllegalArgumentException e) {
-                return off(group, value);
-            }
-        }
-        return isPossible(group, access) ? access : off(group, access.name());
+        ToolAccess access = Objects.requireNonNullElseGet(getStoredAccess(group.getUID()), group::getDefaultAccess);
+        return isPossible(group, access) ? access : off(group.getUID(), access.name());
     }
 
-    private ToolAccess off(ToolGroup group, String access) {
-        if (reportedGroups.add(group.getUID())) {
-            logger.warn("Nobody can use the tool group '{}', as its access cannot be '{}'", group.getUID(), access);
+    @Override
+    public @Nullable ToolAccess getToolAccess(Tool tool) {
+        ToolGroup group = getGroup(tool);
+        if (group == null || !hasToolAccess(group)) {
+            return null;
+        }
+        String name = tool.getAccessName();
+        return name != null ? getStoredAccess(toolKey(group.getUID(), name)) : tool.getAccess();
+    }
+
+    private @Nullable ToolAccess getStoredAccess(String key) {
+        String value = accessByKey.get(key);
+        if (value == null) {
+            return null;
+        }
+        try {
+            return ToolAccess.valueOf(value.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            return off(key, value);
+        }
+    }
+
+    private ToolAccess off(String key, String access) {
+        if (reportedKeys.add(key)) {
+            logger.warn("Nobody can use the tools of '{}', as the access cannot be '{}'", key, access);
         }
         return ToolAccess.OFF;
     }
 
     @Override
-    public synchronized void setAccess(ToolGroup group, @Nullable ToolAccess access) {
+    public void setAccess(ToolGroup group, @Nullable ToolAccess access) {
         if (access != null && !isPossible(group, access)) {
             throw new IllegalArgumentException(
                     "The tool group '" + group.getUID() + "' can only be used by administrators");
+        }
+        String key = group.getUID();
+        store(key::equalsIgnoreCase, key, access);
+    }
+
+    @Override
+    public void setToolAccess(Tool tool, @Nullable ToolAccess access) {
+        ToolGroup group = getGroup(tool);
+        String name = tool.getAccessName();
+        if (group == null || name == null || !hasToolAccess(group) || !VALID_UID.matcher(name).matches()) {
+            throw new IllegalArgumentException("The access of tool '" + tool.getUID() + "' cannot be set");
+        }
+        String key = toolKey(group.getUID(), name);
+        store(key::equalsIgnoreCase, key, access);
+    }
+
+    @Override
+    public void removeAccess(String groupUID) {
+        String toolKeys = toolKey(groupUID, "").toLowerCase(Locale.ROOT);
+        store(key -> key.equalsIgnoreCase(groupUID) || key.toLowerCase(Locale.ROOT).startsWith(toolKeys), groupUID,
+                null);
+    }
+
+    /**
+     * Stores the access under a key after removing the one of the outdated keys.
+     */
+    private synchronized void store(Predicate<String> outdated, String key, @Nullable ToolAccess access) {
+        Map<String, String> newAccess = newAccessMap();
+        newAccess.putAll(accessByKey);
+        boolean changed = newAccess.keySet().removeIf(outdated);
+        if (!changed && access == null) {
+            return;
         }
         try {
             Configuration configuration = configurationAdmin.getConfiguration(CONFIGURATION_PID, null);
             Dictionary<String, Object> properties = Objects.requireNonNullElseGet(configuration.getProperties(),
                     Hashtable::new);
-            Map<String, String> newAccess = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-            newAccess.putAll(accessByGroup);
-            if (access == null) {
-                properties.remove(group.getUID());
-                newAccess.remove(group.getUID());
-            } else {
-                properties.put(group.getUID(), access.name());
-                newAccess.put(group.getUID(), access.name());
+            Collections.list(properties.keys()).stream().filter(outdated).forEach(properties::remove);
+            if (access != null) {
+                properties.put(key, access.name());
+                newAccess.put(key, access.name());
             }
             configuration.update(properties);
             // The new configuration arrives later, but the change has to be in effect when this returns.
-            accessByGroup = newAccess;
+            accessByKey = newAccess;
         } catch (IOException e) {
-            throw new IllegalStateException("The access of the tool group '" + group.getUID() + "' could not be stored",
-                    e);
+            throw new IllegalStateException("The access of '" + key + "' could not be stored", e);
         }
+    }
+
+    private static Map<String, String> newAccessMap() {
+        // The keys of a configuration are not case-sensitive.
+        return new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    }
+
+    private static String toolKey(String groupUID, String name) {
+        return groupUID + TOOL_SEPARATOR + name;
+    }
+
+    private static boolean hasToolAccess(ToolGroup group) {
+        return group.hasToolAccess() && !group.isAdministratorsOnly();
     }
 
     private static boolean isPossible(ToolGroup group, ToolAccess access) {

@@ -153,7 +153,7 @@ public class ToolResource implements RESTResource {
             return groupNotFound(uid);
         }
         try {
-            toolGroupRegistry.setAccess(group, ToolAccess.valueOf(Objects.requireNonNullElse(access, "").trim()));
+            toolGroupRegistry.setAccess(group, parse(access));
         } catch (IllegalArgumentException e) {
             return JSONResponse.createErrorResponse(Status.BAD_REQUEST,
                     "The access of tool group " + uid + " cannot be '" + access + "'!");
@@ -173,6 +173,52 @@ public class ToolResource implements RESTResource {
         }
         toolGroupRegistry.setAccess(group, null);
         return Response.ok().build();
+    }
+
+    @PUT
+    @Path("/{uid}/access")
+    @Consumes(MediaType.TEXT_PLAIN)
+    @Operation(operationId = "setToolAccess", summary = "Sets who may use a tool, instead of those who may use its group.", responses = {
+            @ApiResponse(responseCode = "200", description = "OK"),
+            @ApiResponse(responseCode = "400", description = "The access is unknown or cannot be set for the tool."),
+            @ApiResponse(responseCode = "404", description = "Tool not found.") })
+    public Response setToolAccess(@PathParam("uid") @Parameter(description = "tool UID") String uid,
+            @Parameter(description = "who may use the tool", required = true, schema = @Schema(implementation = ToolAccess.class)) @Nullable String access) {
+        Tool tool = toolRegistry.get(uid);
+        if (tool == null) {
+            return toolNotFound(uid);
+        }
+        try {
+            toolGroupRegistry.setToolAccess(tool, parse(access));
+        } catch (IllegalArgumentException e) {
+            return JSONResponse.createErrorResponse(Status.BAD_REQUEST,
+                    "The access of tool " + uid + " cannot be set to '" + access + "'!");
+        }
+        return Response.ok().build();
+    }
+
+    @DELETE
+    @Path("/{uid}/access")
+    @Operation(operationId = "resetToolAccess", summary = "Lets those use a tool who may use its group.", responses = {
+            @ApiResponse(responseCode = "200", description = "OK"),
+            @ApiResponse(responseCode = "400", description = "The access cannot be set for the tool."),
+            @ApiResponse(responseCode = "404", description = "Tool not found.") })
+    public Response resetToolAccess(@PathParam("uid") @Parameter(description = "tool UID") String uid) {
+        Tool tool = toolRegistry.get(uid);
+        if (tool == null) {
+            return toolNotFound(uid);
+        }
+        try {
+            toolGroupRegistry.setToolAccess(tool, null);
+        } catch (IllegalArgumentException e) {
+            return JSONResponse.createErrorResponse(Status.BAD_REQUEST,
+                    "The access of tool " + uid + " cannot be set!");
+        }
+        return Response.ok().build();
+    }
+
+    private static ToolAccess parse(@Nullable String access) {
+        return ToolAccess.valueOf(Objects.requireNonNullElse(access, "").trim());
     }
 
     private @Nullable ToolGroup findGroup(String uid) {
@@ -201,7 +247,7 @@ public class ToolResource implements RESTResource {
     private @Nullable ToolDTO map(Tool tool, ToolGroup group, Locale locale) {
         try {
             return new ToolDTO(tool.getUID(), Objects.requireNonNull(tool.getLabel(locale)), tool.getEffect(),
-                    hasToolAccess(group) ? tool.getAccess() : null);
+                    toolGroupRegistry.getToolAccess(tool), hasToolAccess(group) && tool.getAccessName() != null);
         } catch (RuntimeException e) {
             logger.warn("Leaving out tool '{}' because it failed", tool.getUID(), e);
             return null;
@@ -226,6 +272,10 @@ public class ToolResource implements RESTResource {
      */
     private static boolean hasToolAccess(ToolGroup group) {
         return group.hasToolAccess() && !group.isAdministratorsOnly();
+    }
+
+    private static Response toolNotFound(String uid) {
+        return JSONResponse.createErrorResponse(Status.NOT_FOUND, "Tool " + uid + " does not exist!");
     }
 
     private static Response groupNotFound(String uid) {
