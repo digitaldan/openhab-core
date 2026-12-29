@@ -46,6 +46,8 @@ import org.openhab.core.items.events.ItemEventFactory;
 import org.openhab.core.library.CoreItemFactory;
 import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.StringType;
+import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolSource;
 import org.openhab.core.types.Command;
 import org.openhab.core.types.State;
 import org.openhab.core.types.TypeParser;
@@ -262,6 +264,12 @@ public abstract class AbstractRuleBasedInterpreter implements HumanLanguageInter
     private String interpret(Locale locale, String text, @Nullable InterpreterContext interpreterContext)
             throws InterpretationException {
         ResourceBundle language = ResourceBundle.getBundle(LANGUAGE_SUPPORT, locale, LANGUAGE_SUPPORT_CONTROL);
+        ToolCaller caller = interpreterContext != null ? interpreterContext.caller()
+                : ToolCaller.anonymous(ToolSource.SENTENCE, null);
+        if (!itemPermissionResolver.canUseItems(caller)) {
+            // The same answer as for a text that is not understood, so it says nothing about the items.
+            throw new InterpretationException(language.getString(SORRY));
+        }
         Rule[] rules = getRules(locale);
         if (rules.length == 0) {
             throw new InterpretationException(

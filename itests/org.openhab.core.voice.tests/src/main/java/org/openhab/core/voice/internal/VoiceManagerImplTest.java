@@ -44,9 +44,9 @@ import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.library.items.SwitchItem;
 import org.openhab.core.test.java.JavaOSGiTest;
 import org.openhab.core.tool.Tool;
-import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolContext;
+import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolInput;
 import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.VoiceManager;
@@ -1073,8 +1073,8 @@ public class VoiceManagerImplTest extends JavaOSGiTest {
     private record ToolStub(String uid) implements Tool {
 
         @Override
-        public ToolAccess getAccess() {
-            return ToolAccess.LIMITED;
+        public @Nullable String getGroup() {
+            return ToolGroupRegistry.ITEMS;
         }
 
         @Override

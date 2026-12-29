@@ -15,6 +15,7 @@ package org.openhab.core.voice.internal.text.interpreter;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -33,6 +34,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.ResourceBundle;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -48,6 +50,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.openhab.core.auth.Role;
 import org.openhab.core.events.Event;
 import org.openhab.core.events.EventPublisher;
 import org.openhab.core.items.GroupItem;
@@ -68,7 +71,10 @@ import org.openhab.core.library.types.PercentType;
 import org.openhab.core.library.types.StringType;
 import org.openhab.core.library.types.UpDownType;
 import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolPermissions;
+import org.openhab.core.tool.ToolSource;
 import org.openhab.core.types.CommandDescription;
 import org.openhab.core.types.CommandOption;
 import org.openhab.core.types.State;
@@ -98,6 +104,7 @@ public class StandardInterpreterTest {
 
     private @Mock @NonNullByDefault({}) ItemRegistry itemRegistryMock;
     private @Mock @NonNullByDefault({}) MetadataRegistry metadataRegistryMock;
+    private final ToolPermissions toolPermissions = mock(ToolPermissions.class);
     private @NonNullByDefault({}) ItemPermissionResolverImpl itemPermissionResolver;
     private @NonNullByDefault({}) StandardInterpreter standardInterpreter;
     private @NonNullByDefault({}) List<Tool> tools;
@@ -106,8 +113,9 @@ public class StandardInterpreterTest {
 
     @BeforeEach
     public void setUp() {
-        itemPermissionResolver = new ItemPermissionResolverImpl(itemRegistryMock, metadataRegistryMock,
-                mock(ToolPermissions.class), Map.of(VoiceConfigurationConstants.CONFIG_IMPLICIT_ITEM_PERMISSION,
+        lenient().when(toolPermissions.isAllowed(eq(ToolGroupRegistry.ITEMS), any())).thenReturn(true);
+        itemPermissionResolver = new ItemPermissionResolverImpl(itemRegistryMock, metadataRegistryMock, toolPermissions,
+                Map.of(VoiceConfigurationConstants.CONFIG_IMPLICIT_ITEM_PERMISSION,
                         VoiceConfigurationConstants.DEFAULT_IMPLICIT_ITEM_ACCESS.name()));
         standardInterpreter = new StandardInterpreter(eventPublisherMock, itemRegistryMock, metadataRegistryMock,
                 itemPermissionResolver);
@@ -887,6 +895,69 @@ public class StandardInterpreterTest {
                 () -> standardInterpreter.interpret(Locale.ENGLISH, context));
         assertEquals(commandsNotAllowedMessage(Locale.ENGLISH), exception.getMessage());
         verify(eventPublisherMock, never()).post(any());
+    }
+
+    @Test
+    public void callerWhoMayNotUseItemsIsNotUnderstood() throws InterpretationException, ConversationException {
+        var lightItem = new SwitchItem("light");
+        lightItem.setLabel("Light");
+        lenient().when(itemRegistryMock.getAll()).thenReturn(List.of(lightItem));
+        ToolCaller alice = new ToolCaller(ToolSource.MODEL, "alice", Set.of(Role.USER), null);
+        ToolCaller bob = new ToolCaller(ToolSource.MODEL, "bob", Set.of(Role.USER), null);
+        when(toolPermissions.isAllowed(ToolGroupRegistry.ITEMS, bob)).thenReturn(false);
+
+        String existing = refusal("turn on light", bob);
+        assertEquals(languageSupport(Locale.ENGLISH).getString("sorry"), existing);
+        assertEquals(existing, refusal("turn on garage door", bob));
+        assertEquals(existing, refusal("tell me a joke", bob));
+        verify(eventPublisherMock, never()).post(any());
+
+        Conversation conversation = new Conversation("c_alice");
+        conversation.addMessage(ConversationRole.USER, "turn on light");
+        assertEquals(OK_RESPONSE,
+                standardInterpreter
+                        .interpret(Locale.ENGLISH, new InterpreterContext(conversation, tools, null, null, alice, true))
+                        .text());
+    }
+
+    @Test
+    public void textWithoutAContextIsInterpretedForACallerWithoutAUser() throws InterpretationException {
+        var lightItem = new SwitchItem("light");
+        lightItem.setLabel("Light");
+        lenient().when(itemRegistryMock.getAll()).thenReturn(List.of(lightItem));
+        when(toolPermissions.isAllowed(ToolGroupRegistry.ITEMS, ToolCaller.anonymous(ToolSource.SENTENCE, null)))
+                .thenReturn(false);
+
+        InterpretationException exception = assertThrows(InterpretationException.class,
+                () -> standardInterpreter.interpret(Locale.ENGLISH, "turn on light"));
+
+        assertEquals(languageSupport(Locale.ENGLISH).getString("sorry"), exception.getMessage());
+        verify(eventPublisherMock, never()).post(any());
+    }
+
+    @Test
+    public void callerWhoMayUseUnsharedItemsOnlyCommandsSharedOnes() throws ConversationException {
+        var lightItem = new SwitchItem("light");
+        lightItem.setLabel("Light");
+        lenient().when(itemRegistryMock.getAll()).thenReturn(List.of(lightItem));
+        MetadataKey key = new MetadataKey(VOICE_SYSTEM_NAMESPACE, "light");
+        when(metadataRegistryMock.get(key))
+                .thenReturn(new Metadata(key, "", Map.of(PERMISSION_PROPERTY, ItemPermission.NO_ACCESS.name())));
+        ToolCaller admin = new ToolCaller(ToolSource.MODEL, "admin", Set.of(Role.ADMIN), null);
+        lenient().when(toolPermissions.isAllowed(ToolGroupRegistry.UNSHARED_ITEMS, admin)).thenReturn(true);
+
+        assertEquals(noObjectsMessage(Locale.ENGLISH), refusal("turn on light", admin));
+        verify(eventPublisherMock, never()).post(any());
+    }
+
+    private String refusal(String text, ToolCaller caller) throws ConversationException {
+        Conversation conversation = new Conversation("c_refused");
+        conversation.addMessage(ConversationRole.USER, text);
+        InterpreterContext context = new InterpreterContext(conversation, tools, null, null, caller, true);
+        InterpretationException exception = assertThrows(InterpretationException.class,
+                () -> standardInterpreter.interpret(Locale.ENGLISH, context));
+        assertEquals(1, conversation.getMessages().size());
+        return Objects.requireNonNull(exception.getMessage());
     }
 
     private ResourceBundle languageSupport(Locale locale) {

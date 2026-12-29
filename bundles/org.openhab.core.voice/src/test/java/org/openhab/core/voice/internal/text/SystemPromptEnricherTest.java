@@ -131,6 +131,18 @@ public class SystemPromptEnricherTest {
     }
 
     @Test
+    public void enrichSystemPromptShowsNoItemsToACallerWhoMayNotUseThem() {
+        SwitchItem item = new SwitchItem("TestSwitch");
+        when(itemRegistry.getItems()).thenReturn(List.of(item));
+        when(itemPermissionResolver.isAccessible(item)).thenReturn(true);
+        when(configuration.isPromptLimitedToSemanticModel()).thenReturn(true);
+
+        String result = enricher.enrich("Base prompt", List.of(tool("date-time")), Locale.ENGLISH, null, CALLER);
+
+        assertEquals("Base prompt", result);
+    }
+
+    @Test
     public void enrichSystemPromptWithNullBasePromptAndNoItemsReturnsNull() {
         when(itemRegistry.getItems()).thenReturn(List.of());
 

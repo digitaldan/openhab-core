@@ -39,6 +39,7 @@ import org.openhab.core.items.MetadataKey;
 import org.openhab.core.items.MetadataRegistry;
 import org.openhab.core.library.items.SwitchItem;
 import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolPermissions;
 import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.internal.VoiceConfigurationConstants;
@@ -76,23 +77,42 @@ public class ItemPermissionResolverImplTest {
     }
 
     @Test
-    public void fullAccessIgnoresPermissions() {
+    public void unsharedItemsIgnorePermissions() {
         ToolCaller caller = ToolCaller.anonymous(ToolSource.MODEL, null);
-        when(toolPermissions.hasAccess(caller)).thenReturn(true);
+        when(toolPermissions.isAllowed(ToolGroupRegistry.ITEMS, caller)).thenReturn(true);
         stubMetadata(item.getName(), ItemPermission.NO_ACCESS);
 
         assertEquals(ItemPermission.NO_ACCESS, itemAccessResolver.getPermission(item, caller));
         assertFalse(itemAccessResolver.isAccessible(item, caller));
 
-        when(toolPermissions.hasFullAccess(caller)).thenReturn(true);
+        when(toolPermissions.isAllowed(ToolGroupRegistry.UNSHARED_ITEMS, caller)).thenReturn(true);
         assertEquals(ItemPermission.READ_WRITE, itemAccessResolver.getPermission(item, caller));
         assertTrue(itemAccessResolver.isAccessible(item, caller));
+
+        stubMetadata(item.getName(), ItemPermission.READ_ONLY);
+        assertEquals(ItemPermission.READ_WRITE, itemAccessResolver.getPermission(item, caller));
     }
 
     @Test
-    public void callersWithoutAccessCannotUseSharedItems() {
+    public void sharedItemsHaveTheirPermission() {
         ToolCaller caller = ToolCaller.anonymous(ToolSource.MODEL, null);
+        when(toolPermissions.isAllowed(ToolGroupRegistry.ITEMS, caller)).thenReturn(true);
 
+        assertTrue(itemAccessResolver.canUseItems(caller));
+        for (ItemPermission permission : ItemPermission.values()) {
+            stubMetadata(item.getName(), permission);
+            assertEquals(permission, itemAccessResolver.getPermission(item, caller));
+            assertEquals(permission != ItemPermission.NO_ACCESS, itemAccessResolver.isAccessible(item, caller));
+        }
+    }
+
+    @Test
+    public void unsharedItemsAloneGiveNoAccess() {
+        ToolCaller caller = ToolCaller.anonymous(ToolSource.MODEL, null);
+        lenient().when(toolPermissions.hasAccess(caller)).thenReturn(true);
+        lenient().when(toolPermissions.isAllowed(ToolGroupRegistry.UNSHARED_ITEMS, caller)).thenReturn(true);
+
+        assertFalse(itemAccessResolver.canUseItems(caller));
         assertEquals(ItemPermission.NO_ACCESS, itemAccessResolver.getPermission(item, caller));
         assertFalse(itemAccessResolver.isAccessible(item, caller));
     }
@@ -435,11 +455,11 @@ public class ItemPermissionResolverImplTest {
         assertEquals(ItemPermission.READ_WRITE, itemAccessResolver.getPermission(item));
 
         ToolCaller caller = ToolCaller.anonymous(ToolSource.MODEL, null);
-        when(toolPermissions.hasAccess(caller)).thenReturn(true);
+        when(toolPermissions.isAllowed(ToolGroupRegistry.ITEMS, caller)).thenReturn(true);
         assertFalse(itemAccessResolver.isAccessible(group, caller));
         assertEquals(ItemPermission.NO_ACCESS, itemAccessResolver.getPermission(group, caller));
 
-        when(toolPermissions.hasFullAccess(caller)).thenReturn(true);
+        when(toolPermissions.isAllowed(ToolGroupRegistry.UNSHARED_ITEMS, caller)).thenReturn(true);
         assertTrue(itemAccessResolver.isAccessible(group, caller));
         assertEquals(ItemPermission.READ_WRITE, itemAccessResolver.getPermission(group, caller));
     }
