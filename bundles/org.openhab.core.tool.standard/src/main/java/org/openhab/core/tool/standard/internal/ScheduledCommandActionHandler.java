@@ -40,9 +40,9 @@ import org.slf4j.LoggerFactory;
  * The {@link ScheduledCommandActionHandler} sends the command of a schedule kept by the {@link Schedules}.
  * <p>
  * Each time, it checks the command as the {@link ScheduleCommandTool} did when it was scheduled, for the owner of the
- * schedule with the roles the user has now. A schedule whose command may not be sent any more is removed. Nothing is
- * sent while the Item does not exist: a repeating schedule is kept for its next time, one that is sent once is removed
- * by the {@link Schedules} like after any other run.
+ * schedule with the roles the user has now. Nothing is sent while the owner may not send the command or the Item does
+ * not exist: a repeating schedule is kept for its next time, one that is sent once is removed by the {@link Schedules}
+ * like after any other run. The schedule of a user that was deleted is removed.
  *
  * @author Dan Cunningham - Initial contribution
  */
@@ -93,11 +93,15 @@ class ScheduledCommandActionHandler extends BaseActionModuleHandler {
                 caller);
         if (command != null) {
             eventPublisher.post(command);
-        } else {
-            String user = caller.user();
-            logger.info("Removing schedule '{}', as {} may not send its command to item '{}' any more", ruleUID,
-                    user == null ? "a caller without a user" : "user '" + user + "'", itemName);
+            return null;
+        }
+        String user = caller.user();
+        if (user != null && userRegistry.get(user) == null) {
+            logger.info("Removing schedule '{}', as its user '{}' does not exist any more", ruleUID, user);
             schedules.removeAfterRun(ruleUID);
+        } else {
+            logger.info("Not sending the command of schedule '{}', as {} may not send it to item '{}'", ruleUID,
+                    user == null ? "a caller without a user" : "user '" + user + "'", itemName);
         }
         return null;
     }

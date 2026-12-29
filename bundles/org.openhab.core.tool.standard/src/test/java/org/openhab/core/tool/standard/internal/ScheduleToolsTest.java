@@ -288,24 +288,24 @@ public class ScheduleToolsTest {
     }
 
     @Test
-    public void scheduleIsRemovedAfterItsUserLostTheRole() throws ToolException {
+    public void scheduleIsKeptWhileItsUserHasNoRole() throws ToolException {
         commandTool.call(WEEKLY, ALICE);
         users.put("alice", Set.of());
 
-        assertNotSentAndRemoved();
+        assertNotSentAndKept();
     }
 
     @ParameterizedTest
     @EnumSource(value = ItemPermission.class, names = { "NO_ACCESS", "READ_ONLY" })
-    public void scheduleIsRemovedAfterItsItemWasHiddenOrMadeReadOnly(ItemPermission permission) throws ToolException {
+    public void scheduleIsKeptWhileItsItemIsHiddenOrReadOnly(ItemPermission permission) throws ToolException {
         commandTool.call(WEEKLY, ALICE);
         itemPermission = permission;
 
-        assertNotSentAndRemoved();
+        assertNotSentAndKept();
     }
 
     @Test
-    public void scheduleIsRemovedAfterUnsharedItemsWereSwitchedOff() throws ToolException {
+    public void scheduleIsKeptWhileUnsharedItemsAreSwitchedOff() throws ToolException {
         unsharedItemsForAdministrators = true;
         itemPermission = ItemPermission.NO_ACCESS;
         commandTool.call(WEEKLY, ADMIN);
@@ -317,12 +317,24 @@ public class ScheduleToolsTest {
         unsharedItemsForAdministrators = false;
 
         clearInvocations(eventPublisher);
-        assertNotSentAndRemoved();
+        assertNotSentAndKept();
     }
 
     @Test
-    public void scheduleIsRemovedWhenItsUserMayNotUseTheToolAnyMore() throws ToolException {
+    public void scheduleIsSentAgainOnceItsUserMayUseTheToolAgain() throws ToolException {
         commandTool.call(WEEKLY, ALICE);
+        when(toolPermissions.check(commandTool, ALICE.caller())).thenReturn(ToolPermissions.Decision.DENY);
+
+        assertNotSentAndKept();
+
+        when(toolPermissions.check(commandTool, ALICE.caller())).thenReturn(ToolPermissions.Decision.ALLOW);
+        run(rules.keySet().iterator().next());
+        verify(eventPublisher).post(any());
+    }
+
+    @Test
+    public void onceIsRemovedWhenItsUserMayNotUseTheTool() throws ToolException {
+        schedules.addOnce(item, "OFF", ZonedDateTime.now(), ALICE.caller());
         when(toolPermissions.check(commandTool, ALICE.caller())).thenReturn(ToolPermissions.Decision.DENY);
 
         assertNotSentAndRemoved();
@@ -361,7 +373,7 @@ public class ScheduleToolsTest {
         implicitUserRole = false;
 
         clearInvocations(eventPublisher);
-        assertNotSentAndRemoved();
+        assertNotSentAndKept();
     }
 
     @Test
@@ -372,7 +384,7 @@ public class ScheduleToolsTest {
                 Locale.ENGLISH);
         commandTool.call(WEEKLY, console);
 
-        assertNotSentAndRemoved();
+        assertNotSentAndKept();
     }
 
     @Test
@@ -520,6 +532,14 @@ public class ScheduleToolsTest {
 
     private void status(String uid, RuleStatus status) {
         schedules.receive(new RuleStatusInfoEvent("topic", "", null, new RuleStatusInfo(status), uid));
+    }
+
+    private void assertNotSentAndKept() {
+        String uid = rules.keySet().iterator().next();
+        run(uid);
+
+        verify(eventPublisher, never()).post(any());
+        assertTrue(rules.containsKey(uid));
     }
 
     private void assertNotSentAndRemoved() {
