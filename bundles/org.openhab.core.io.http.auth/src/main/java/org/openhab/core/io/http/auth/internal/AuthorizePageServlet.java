@@ -80,7 +80,7 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
     static final String CONFIG_ALLOW_EXTERNAL_SITES = "allowExternalSites";
     static final String CONFIRM_HOST_PARAM = "confirm_host";
 
-    // Core only accepts tokens with this scope at the MCP server, unless their user has full access.
+    // Core only accepts tokens with this scope at the MCP server, unless their user may use the REST API with it.
     static final String EXTERNAL_SITE_SCOPE = "mcp";
 
     // The code challenge is kept in the user's record until the code is exchanged, so its length is limited.

@@ -29,6 +29,8 @@ import java.util.Random;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -50,6 +52,7 @@ import org.openhab.core.io.rest.auth.internal.JwtHelper;
 import org.openhab.core.io.rest.auth.internal.JwtSecurityContext;
 import org.openhab.core.io.rest.auth.internal.UserSecurityContext;
 import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolPermissions;
 import org.openhab.core.tool.ToolSource;
 import org.osgi.framework.Constants;
@@ -104,7 +107,10 @@ public class AuthFilter implements ContainerRequestFilter {
     private final Logger logger = LoggerFactory.getLogger(AuthFilter.class);
 
     static final String ALT_AUTH_HEADER = "X-OPENHAB-TOKEN";
-    /** The scope of tokens that are only valid for the MCP server, unless their user has full access. */
+    /**
+     * The scope of tokens that are only valid for the MCP server, unless their user may use the group
+     * {@link ToolGroupRegistry#REST_API}.
+     */
     public static final String MCP_SCOPE = "mcp";
     static final String API_TOKEN_PREFIX = "oh.";
     protected static final String CONFIG_URI = "system:restauth";
@@ -218,7 +224,7 @@ public class AuthFilter implements ContainerRequestFilter {
 
     private SecurityContext authenticateBearerToken(String token) throws AuthenticationException {
         AuthenticationSecurityContext context = parseBearerToken(token);
-        if (isMcpToken(context.getAuthentication()) && !hasFullAccess(context)) {
+        if (isMcpToken(context.getAuthentication()) && !mayUseRestApi(context)) {
             throw new AuthenticationException("The token is only valid for the MCP server");
         }
         return context;
@@ -229,13 +235,15 @@ public class AuthFilter implements ContainerRequestFilter {
         return scope != null && List.of(scope.trim().split("\\s+")).contains(MCP_SCOPE);
     }
 
-    private boolean hasFullAccess(SecurityContext context) {
+    private boolean mayUseRestApi(SecurityContext context) {
         ToolPermissions permissions = toolPermissions;
         Principal principal = context.getUserPrincipal();
-        if (permissions == null || principal == null || !context.isUserInRole(Role.ADMIN)) {
+        if (permissions == null || principal == null) {
             return false;
         }
-        return permissions.hasFullAccess(new ToolCaller(ToolSource.MCP, principal.getName(), Set.of(Role.ADMIN), null));
+        Set<String> roles = Stream.of(Role.USER, Role.ADMIN).filter(context::isUserInRole).collect(Collectors.toSet());
+        return permissions.isAllowed(ToolGroupRegistry.REST_API,
+                new ToolCaller(ToolSource.MCP, principal.getName(), roles, null));
     }
 
     private AuthenticationSecurityContext parseBearerToken(String token) throws AuthenticationException {
@@ -313,7 +321,8 @@ public class AuthFilter implements ContainerRequestFilter {
 
     /**
      * Authenticates a request to the MCP server. This is the only place that accepts tokens with the scope
-     * {@value #MCP_SCOPE} of every user, because MCP clients must not reach more than the MCP server offers them.
+     * {@value #MCP_SCOPE} of every user, because MCP clients must not reach more than the MCP server offers them. The
+     * REST API only accepts such a token if its user may use the group {@link ToolGroupRegistry#REST_API}.
      *
      * @param bearerToken the token
      * @return the security context
