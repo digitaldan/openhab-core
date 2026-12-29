@@ -54,7 +54,7 @@
 					"name": "access",
 					"type": "TEXT",
 					"label": "Who may use it",
-					"description": "who may use the tool. Leave it empty to use the setting of the group \"Rules as tools\" in the AI Tool Permissions settings. Nobody can use the tool while that group is set to nobody.",
+					"description": "who may use the tool. Leave it empty to use the setting for \"Rules as tools\" in the AI Tools settings. Nobody can use the tool while that is off.",
 					"required": false,
 					"options": [
 						{
