@@ -35,6 +35,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
@@ -219,7 +220,12 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
      * {@link Map} holding all scheduled {@link Rule} re-initialization tasks. The relation is {@link Rule}'s
      * UID to re-initialization task as a {@link Future} instance.
      */
-    private final Map<String, Future<?>> scheduleTasks = new HashMap<>(31);
+    private final Map<String, Future<?>> scheduleTasks = new ConcurrentHashMap<>(31);
+
+    /**
+     * Counts the module types and handler factories that were added.
+     */
+    private final AtomicInteger addedModuleTypes = new AtomicInteger();
 
     /**
      * Performs the {@link Rule} re-initialization tasks.
@@ -400,6 +406,7 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
                 break;
             }
         }
+        addedModuleTypes.incrementAndGet();
         Set<String> rules = null;
         synchronized (this) {
             Set<String> rulesPerModule = mapModuleTypeToRules.get(moduleTypeName);
@@ -465,6 +472,7 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
             Set<String> rules = null;
             synchronized (this) {
                 moduleHandlerFactories.put(moduleTypeName, moduleHandlerFactory);
+                addedModuleTypes.incrementAndGet();
                 Set<String> rulesPerModule = mapModuleTypeToRules.get(moduleTypeName);
                 if (rulesPerModule != null) {
                     rules = new HashSet<>(rulesPerModule);
@@ -919,11 +927,17 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
         }
 
         // Set the module handlers and so check if all handlers are available.
+        final int addedBefore = addedModuleTypes.get();
         final String errMsgs = setModuleHandlers(ruleUID, rule.getModules());
         if (errMsgs != null) {
             setStatus(ruleUID,
                     new RuleStatusInfo(RuleStatus.UNINITIALIZED, RuleStatusDetail.HANDLER_INITIALIZING_ERROR, errMsgs));
             unregister(rule);
+            if (addedModuleTypes.get() != addedBefore) {
+                // What was added skipped this rule, as it was not UNINITIALIZED yet.
+                setStatus(ruleUID, new RuleStatusInfo(RuleStatus.INITIALIZING));
+                return activateRule(rule);
+            }
             return false;
         }
 
@@ -1060,6 +1074,8 @@ public class RuleEngineImpl implements RuleManager, RegistryChangeListener<Modul
         Future<?> f = scheduleTasks.get(rUID);
         if (f == null || f.isDone()) {
             scheduleTasks.put(rUID, getScheduledExecutor().schedule(() -> {
+                // What is added from now on has to schedule the next try.
+                scheduleTasks.remove(rUID);
                 final WrappedRule managedRule = getManagedRule(rUID);
                 if (managedRule == null) {
                     return;

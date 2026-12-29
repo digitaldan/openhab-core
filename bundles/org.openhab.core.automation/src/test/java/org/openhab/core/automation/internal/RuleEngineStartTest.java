@@ -26,6 +26,7 @@ import java.util.stream.Stream;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -35,6 +36,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.openhab.core.automation.Action;
 import org.openhab.core.automation.Rule;
 import org.openhab.core.automation.RuleRegistry;
+import org.openhab.core.automation.RuleStatus;
 import org.openhab.core.automation.handler.ActionHandler;
 import org.openhab.core.automation.handler.ModuleHandlerFactory;
 import org.openhab.core.automation.handler.TriggerHandler;
@@ -140,6 +142,37 @@ public class RuleEngineStartTest {
             release.countDown();
             engine.deactivate();
             setRulesThreadPoolSize("0");
+        }
+    }
+
+    @Test
+    public void initializesARuleWhoseHandlerIsAddedDuringTheLookup() {
+        String lateType = "test.LateAction";
+        Rule rule = RuleBuilder.create(RULE_UID)
+                .withActions(ModuleBuilder.createAction().withId("late").withTypeUID(lateType).build(),
+                        ModuleBuilder.createAction().withId("action").withTypeUID(ACTION_TYPE).build())
+                .build();
+        when(storageService.getStorage(any(), any())).thenReturn(storage);
+        when(moduleTypeRegistry.get(ACTION_TYPE)).thenReturn(new ActionType(ACTION_TYPE, null, null));
+        when(moduleTypeRegistry.get(lateType)).thenReturn(new ActionType(lateType, null, null));
+        RuleEngineImpl engine = new RuleEngineImpl(Map.of("disabledRules.cleanupDelayMinutes", 0), moduleTypeRegistry,
+                ruleRegistry, storageService, readyService, startLevelService);
+        ModuleHandlerFactory lateFactory = mock(ModuleHandlerFactory.class);
+        when(lateFactory.getTypes()).thenReturn(List.of(lateType));
+        when(lateFactory.getHandler(any(), any())).thenReturn(actionHandler);
+        when(factory.getTypes()).thenReturn(List.of(ACTION_TYPE));
+        when(factory.getHandler(any(), any())).thenAnswer(invocation -> {
+            // The handler of the first action was already looked up
+            engine.addModuleHandlerFactory(lateFactory);
+            return actionHandler;
+        }).thenReturn(actionHandler);
+        try {
+            engine.addModuleHandlerFactory(factory);
+            engine.addRule(rule);
+
+            assertEquals(RuleStatus.IDLE, engine.getStatus(RULE_UID));
+        } finally {
+            engine.deactivate();
         }
     }
 
