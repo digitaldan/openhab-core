@@ -23,7 +23,9 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -49,6 +51,10 @@ import org.openhab.core.io.rest.auth.internal.AuthenticationSecurityContext;
 import org.openhab.core.io.rest.auth.internal.JwtHelper;
 import org.openhab.core.io.rest.auth.internal.JwtSecurityContext;
 import org.openhab.core.io.rest.auth.internal.UserSecurityContext;
+import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolGroupRegistry;
+import org.openhab.core.tool.ToolPermissions;
+import org.openhab.core.tool.ToolSource;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.container.ContainerRequestContext;
@@ -147,6 +153,86 @@ public class AuthFilterTest {
     private AuthFilter createAuthFilter() {
         AuthFilter filter = new AuthFilter(jwtHelperMock, userRegistryMock);
         return filter;
+    }
+
+    // --- Tokens of MCP clients ---
+
+    @Test
+    public void mcpTokenIsOnlyValidForTheMcpServer() throws Exception {
+        for (String scope : List.of("mcp", "openid mcp")) {
+            when(jwtHelperMock.verifyAndParseJwtAccessToken("mcp.jwt.token"))
+                    .thenReturn(new Authentication("testuser", new String[] { Role.ADMIN }, scope));
+            when(servletRequest.getHeader("Authorization")).thenReturn("Bearer mcp.jwt.token");
+            AuthFilter filter = createAuthFilter();
+            filter.activate(Map.of());
+
+            assertThrows(AuthenticationException.class, () -> filter.getSecurityContext(servletRequest, false));
+            assertThrows(AuthenticationException.class, () -> filter.getSecurityContext("mcp.jwt.token"));
+            SecurityContext context = filter.getMcpSecurityContext("mcp.jwt.token");
+            assertEquals("testuser", context.getUserPrincipal().getName());
+            assertTrue(context.isUserInRole(Role.ADMIN));
+        }
+    }
+
+    @Test
+    public void apiTokenWithTheMcpScopeIsOnlyValidForTheMcpServer() throws Exception {
+        when(userRegistryMock.authenticate(any()))
+                .thenReturn(new Authentication("testuser", new String[] { Role.ADMIN }, "mcp"));
+        AuthFilter filter = createAuthFilter();
+        filter.activate(Map.of());
+
+        assertThrows(AuthenticationException.class, () -> filter.getSecurityContext("oh.mcp.token"));
+        assertEquals("testuser", filter.getMcpSecurityContext("oh.mcp.token").getUserPrincipal().getName());
+    }
+
+    @Test
+    public void mcpTokenIsValidEverywhereWhileItsUserMayUseTheRestApi() throws Exception {
+        when(jwtHelperMock.verifyAndParseJwtAccessToken("mcp.jwt.token"))
+                .thenReturn(new Authentication("testuser", new String[] { Role.ADMIN, Role.USER }, "mcp"));
+        when(userRegistryMock.authenticate(any()))
+                .thenReturn(new Authentication("testuser", new String[] { Role.ADMIN, Role.USER }, "mcp"));
+        ToolPermissions permissions = mock(ToolPermissions.class);
+        AuthFilter filter = createAuthFilter();
+        filter.activate(Map.of());
+        filter.setToolPermissions(permissions);
+
+        for (String token : List.of("mcp.jwt.token", "oh.mcp.token")) {
+            when(permissions.isAllowed(any(), any())).thenReturn(false);
+            assertThrows(AuthenticationException.class, () -> filter.getSecurityContext(token));
+
+            when(permissions.isAllowed(ToolGroupRegistry.REST_API,
+                    new ToolCaller(ToolSource.MCP, "testuser", Set.of(Role.ADMIN, Role.USER), null))).thenReturn(true);
+            SecurityContext context = Objects.requireNonNull(filter.getSecurityContext(token));
+            assertTrue(context.isUserInRole(Role.ADMIN));
+        }
+
+        filter.unsetToolPermissions(permissions);
+        assertThrows(AuthenticationException.class, () -> filter.getSecurityContext("mcp.jwt.token"));
+        assertThrows(AuthenticationException.class, () -> filter.getSecurityContext("oh.mcp.token"));
+    }
+
+    @Test
+    public void mcpTokenIsCheckedWithTheCurrentRolesOfItsUser() throws Exception {
+        when(jwtHelperMock.verifyAndParseJwtAccessToken("mcp.jwt.token"))
+                .thenReturn(new Authentication("testuser", new String[] { Role.ADMIN, Role.USER }, "mcp"));
+        ToolPermissions permissions = mock(ToolPermissions.class);
+        when(permissions.isAllowed(any(), any()))
+                .thenAnswer(invocation -> invocation.<ToolCaller> getArgument(1).isAdmin());
+        AuthFilter filter = createAuthFilter();
+        filter.activate(Map.of());
+        filter.setToolPermissions(permissions);
+        assertNotNull(filter.getSecurityContext("mcp.jwt.token"));
+
+        ManagedUser user = new ManagedUser("testuser", "salt", "hash");
+        user.setRoles(Set.of(Role.USER));
+        when(userRegistryMock.get("testuser")).thenReturn(user);
+        assertThrows(AuthenticationException.class, () -> filter.getSecurityContext("mcp.jwt.token"));
+
+        when(permissions.isAllowed(ToolGroupRegistry.REST_API,
+                new ToolCaller(ToolSource.MCP, "testuser", Set.of(Role.USER), null))).thenReturn(true);
+        SecurityContext context = Objects.requireNonNull(filter.getSecurityContext("mcp.jwt.token"));
+        assertTrue(context.isUserInRole(Role.USER));
+        assertFalse(context.isUserInRole(Role.ADMIN));
     }
 
     // --- JWT Bearer Token Auth ---

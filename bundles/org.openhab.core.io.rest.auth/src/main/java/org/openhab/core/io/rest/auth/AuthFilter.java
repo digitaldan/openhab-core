@@ -18,6 +18,7 @@ import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.Principal;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -28,11 +29,14 @@ import java.util.Random;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.auth.Authentication;
 import org.openhab.core.auth.AuthenticationException;
+import org.openhab.core.auth.Role;
 import org.openhab.core.auth.User;
 import org.openhab.core.auth.UserApiTokenCredentials;
 import org.openhab.core.auth.UserRegistry;
@@ -42,16 +46,23 @@ import org.openhab.core.config.core.ConfigParser;
 import org.openhab.core.config.core.ConfigurableService;
 import org.openhab.core.io.rest.JSONResponse;
 import org.openhab.core.io.rest.RESTConstants;
+import org.openhab.core.io.rest.auth.internal.AuthenticationSecurityContext;
 import org.openhab.core.io.rest.auth.internal.ExpiringUserSecurityContextCache;
 import org.openhab.core.io.rest.auth.internal.JwtHelper;
 import org.openhab.core.io.rest.auth.internal.JwtSecurityContext;
 import org.openhab.core.io.rest.auth.internal.UserSecurityContext;
+import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolGroupRegistry;
+import org.openhab.core.tool.ToolPermissions;
+import org.openhab.core.tool.ToolSource;
 import org.osgi.framework.Constants;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Deactivate;
 import org.osgi.service.component.annotations.Modified;
 import org.osgi.service.component.annotations.Reference;
+import org.osgi.service.component.annotations.ReferenceCardinality;
+import org.osgi.service.component.annotations.ReferencePolicy;
 import org.osgi.service.jakartars.whiteboard.JakartarsWhiteboardConstants;
 import org.osgi.service.jakartars.whiteboard.propertytypes.JakartarsApplicationSelect;
 import org.osgi.service.jakartars.whiteboard.propertytypes.JakartarsExtension;
@@ -81,6 +92,7 @@ import jakarta.ws.rs.ext.Provider;
  * @author Kai Kreuzer - Add null annotations, constructor initialization
  * @author Miguel Álvarez - Add trusted networks for implicit user role
  * @author Dan Cunningham - Check access tokens against the current user
+ * @author Dan Cunningham - Limit tokens of MCP clients to the MCP server
  */
 @PreMatching
 @Component(configurationPid = "org.openhab.restauth", property = Constants.SERVICE_PID
@@ -95,6 +107,11 @@ public class AuthFilter implements ContainerRequestFilter {
     private final Logger logger = LoggerFactory.getLogger(AuthFilter.class);
 
     static final String ALT_AUTH_HEADER = "X-OPENHAB-TOKEN";
+    /**
+     * The scope of tokens that are only valid for the MCP server, unless their user may use the group
+     * {@link ToolGroupRegistry#REST_API}.
+     */
+    public static final String MCP_SCOPE = "mcp";
     static final String API_TOKEN_PREFIX = "oh.";
     protected static final String CONFIG_URI = "system:restauth";
     static final String CONFIG_ALLOW_BASIC_AUTH = "allowBasicAuth";
@@ -114,6 +131,7 @@ public class AuthFilter implements ContainerRequestFilter {
 
     private final JwtHelper jwtHelper;
     private final UserRegistry userRegistry;
+    private volatile @Nullable ToolPermissions toolPermissions;
 
     @Context
     private @NonNullByDefault({}) HttpServletRequest servletRequest;
@@ -140,6 +158,17 @@ public class AuthFilter implements ContainerRequestFilter {
         this.jwtHelper = jwtHelper;
         this.userRegistry = userRegistry;
         new Random().nextBytes(RANDOM_BYTES);
+    }
+
+    @Reference(cardinality = ReferenceCardinality.OPTIONAL, policy = ReferencePolicy.DYNAMIC)
+    protected void setToolPermissions(ToolPermissions toolPermissions) {
+        this.toolPermissions = toolPermissions;
+    }
+
+    protected void unsetToolPermissions(ToolPermissions toolPermissions) {
+        if (toolPermissions.equals(this.toolPermissions)) {
+            this.toolPermissions = null;
+        }
     }
 
     @Activate
@@ -194,6 +223,30 @@ public class AuthFilter implements ContainerRequestFilter {
     }
 
     private SecurityContext authenticateBearerToken(String token) throws AuthenticationException {
+        AuthenticationSecurityContext context = parseBearerToken(token);
+        if (isMcpToken(context.getAuthentication()) && !mayUseRestApi(context)) {
+            throw new AuthenticationException("The token is only valid for the MCP server");
+        }
+        return context;
+    }
+
+    private static boolean isMcpToken(Authentication authentication) {
+        String scope = authentication.getScope();
+        return scope != null && List.of(scope.trim().split("\\s+")).contains(MCP_SCOPE);
+    }
+
+    private boolean mayUseRestApi(SecurityContext context) {
+        ToolPermissions permissions = toolPermissions;
+        Principal principal = context.getUserPrincipal();
+        if (permissions == null || principal == null) {
+            return false;
+        }
+        Set<String> roles = Stream.of(Role.USER, Role.ADMIN).filter(context::isUserInRole).collect(Collectors.toSet());
+        return permissions.isAllowed(ToolGroupRegistry.REST_API,
+                new ToolCaller(ToolSource.MCP, principal.getName(), roles, null));
+    }
+
+    private AuthenticationSecurityContext parseBearerToken(String token) throws AuthenticationException {
         if (token.startsWith(API_TOKEN_PREFIX)) {
             UserApiTokenCredentials credentials = new UserApiTokenCredentials(token);
             Authentication auth = userRegistry.authenticate(credentials);
@@ -264,6 +317,19 @@ public class AuthFilter implements ContainerRequestFilter {
                 requestContext.abortWith(JSONResponse.createErrorResponse(Status.UNAUTHORIZED, "Invalid credentials"));
             }
         }
+    }
+
+    /**
+     * Authenticates a request to the MCP server. This is the only place that accepts tokens with the scope
+     * {@value #MCP_SCOPE} of every user, because MCP clients must not reach more than the MCP server offers them. The
+     * REST API only accepts such a token if its user may use the group {@link ToolGroupRegistry#REST_API}.
+     *
+     * @param bearerToken the token
+     * @return the security context
+     * @throws AuthenticationException if the token is not valid
+     */
+    public SecurityContext getMcpSecurityContext(String bearerToken) throws AuthenticationException {
+        return parseBearerToken(bearerToken);
     }
 
     public @Nullable SecurityContext getSecurityContext(@Nullable String bearerToken) throws AuthenticationException {

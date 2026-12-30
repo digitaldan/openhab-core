@@ -25,8 +25,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.common.ThreadPoolManager;
-import org.openhab.core.tool.ToolCaller;
-import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.dialog.DialogContext;
 import org.openhab.core.voice.dialog.trigger.DTErrorEvent;
 import org.openhab.core.voice.dialog.trigger.DTEvent;
@@ -39,6 +37,7 @@ import org.openhab.core.voice.dialog.trigger.ks.KSpottedEvent;
 import org.openhab.core.voice.internal.VoiceI18nProvider;
 import org.openhab.core.voice.internal.text.InterpretationService;
 import org.openhab.core.voice.internal.tts.SpeechSynthesizer;
+import org.openhab.core.voice.security.AudioSourceUsers;
 import org.openhab.core.voice.stt.RecognitionStartEvent;
 import org.openhab.core.voice.stt.RecognitionStopEvent;
 import org.openhab.core.voice.stt.STTEvent;
@@ -122,6 +121,7 @@ import org.slf4j.LoggerFactory;
  * @author Dan Cunningham - Start speech recognition where the keyword ended
  * @author Dan Cunningham - Listen for a follow-up command after answering
  * @author Dan Cunningham - Listen for the reply to a question
+ * @author Dan Cunningham - Interpret as the user of the audio source
  */
 @NonNullByDefault
 public class DialogProcessor {
@@ -150,6 +150,7 @@ public class DialogProcessor {
     private final DialogAudioDriver audioDriver;
     private final DialogFeedbackService feedbackService;
     private final InterpretationService interpretationService;
+    private final AudioSourceUsers audioSourceUsers;
     private final SpeechSynthesizer speechSynthesizer;
     private final VoiceI18nProvider i18nProvider;
     private final DialogEventListener eventListener;
@@ -287,7 +288,7 @@ public class DialogProcessor {
                             reply = interpretationService.interpret(question, dialogContext.hlis(),
                                     dialogContext.conversation(), dialogContext.toolIds(), dialogContext.locale(),
                                     dialogContext.locationItem(), dialogContext.systemPrompt(),
-                                    ToolCaller.anonymous(ToolSource.MODEL, dialogContext.source().getId()), canReply);
+                                    audioSourceUsers.getCaller(dialogContext.source()), canReply);
                         } catch (InterpretationException e) {
                             String message = e.getMessage();
                             reply = InterpreterReply.answer(message != null ? message : "Unexpected error");
@@ -365,23 +366,25 @@ public class DialogProcessor {
     private @Nullable RecognitionSession currentSession;
 
     public DialogProcessor(DialogContext context, DialogAudioDriver audioDriver, DialogFeedbackService feedbackService,
-            InterpretationService interpretationService, SpeechSynthesizer speechSynthesizer,
-            VoiceI18nProvider i18nProvider, DialogEventListener eventListener) {
-        this(context, audioDriver, feedbackService, interpretationService, speechSynthesizer, i18nProvider,
-                eventListener, ThreadPoolManager.getScheduledPool(ThreadPoolManager.THREAD_POOL_NAME_COMMON),
+            InterpretationService interpretationService, AudioSourceUsers audioSourceUsers,
+            SpeechSynthesizer speechSynthesizer, VoiceI18nProvider i18nProvider, DialogEventListener eventListener) {
+        this(context, audioDriver, feedbackService, interpretationService, audioSourceUsers, speechSynthesizer,
+                i18nProvider, eventListener,
+                ThreadPoolManager.getScheduledPool(ThreadPoolManager.THREAD_POOL_NAME_COMMON),
                 ThreadPoolManager.getPool("voice-dialog"));
     }
 
     DialogProcessor(DialogContext context, DialogAudioDriver audioDriver, DialogFeedbackService feedbackService,
-            InterpretationService interpretationService, SpeechSynthesizer speechSynthesizer,
-            VoiceI18nProvider i18nProvider, DialogEventListener eventListener, ScheduledExecutorService scheduler,
-            Executor dialogExecutor) {
+            InterpretationService interpretationService, AudioSourceUsers audioSourceUsers,
+            SpeechSynthesizer speechSynthesizer, VoiceI18nProvider i18nProvider, DialogEventListener eventListener,
+            ScheduledExecutorService scheduler, Executor dialogExecutor) {
         this.scheduler = scheduler;
         this.dialogExecutor = dialogExecutor;
         this.dialogContext = context;
         this.audioDriver = audioDriver;
         this.feedbackService = feedbackService;
         this.interpretationService = interpretationService;
+        this.audioSourceUsers = audioSourceUsers;
         this.speechSynthesizer = speechSynthesizer;
         this.i18nProvider = i18nProvider;
         this.eventListener = eventListener;

@@ -63,7 +63,7 @@ import jakarta.ws.rs.core.HttpHeaders;
  *
  * A redirect URI on another origin than the one serving this page (e.g. an AI assistant's OAuth callback) is shown
  * prominently, and the user has to type its host name before signing in, so a code is never handed to an external
- * site the user didn't knowingly pick.
+ * site the user didn't knowingly pick. Such a site always gets the scope {@value #EXTERNAL_SITE_SCOPE}.
  *
  * @author Yannick Schaus - initial contribution
  * @author Dan Cunningham - Length limits on stored request values, single first administrator sign-up
@@ -79,6 +79,9 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
 
     static final String CONFIG_ALLOW_EXTERNAL_SITES = "allowExternalSites";
     static final String CONFIRM_HOST_PARAM = "confirm_host";
+
+    // Core only accepts tokens with this scope at the MCP server, unless their user may use the REST API with it.
+    static final String EXTERNAL_SITE_SCOPE = "mcp";
 
     // The code challenge is kept in the user's record until the code is exchanged, so its length is limited.
     static final int MAX_CODE_CHALLENGE_LENGTH = 128;
@@ -193,7 +196,8 @@ public class AuthorizePageServlet extends AbstractAuthPageServlet {
             }
 
             String clientId = params.get("client_id")[0];
-            String scope = params.get("scope")[0];
+            // whatever the site asked for, it only gets to use the MCP server
+            String scope = externalHost != null ? EXTERNAL_SITE_SCOPE : params.get("scope")[0];
             @Nullable
             String codeChallenge = params.containsKey("code_challenge") ? params.get("code_challenge")[0] : null;
             @Nullable

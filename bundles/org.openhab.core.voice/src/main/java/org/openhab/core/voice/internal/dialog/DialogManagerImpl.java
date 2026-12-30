@@ -50,6 +50,7 @@ import org.openhab.core.voice.internal.VoiceServiceResolver;
 import org.openhab.core.voice.internal.text.InterpretationService;
 import org.openhab.core.voice.internal.text.conversation.ConversationManagerImpl;
 import org.openhab.core.voice.internal.tts.SpeechSynthesizer;
+import org.openhab.core.voice.security.AudioSourceUsers;
 import org.openhab.core.voice.stt.STTService;
 import org.openhab.core.voice.stt.STTServiceRegistry;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
@@ -93,6 +94,7 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
     private final AudioSourceRegistry audioSourceRegistry;
     private final ConversationManager conversationManager;
     private final InterpretationService interpretationService;
+    private final AudioSourceUsers audioSourceUsers;
     private final SpeechSynthesizer speechSynthesizer;
     private final VoiceI18nProvider i18nProvider;
     private final VoiceServiceResolver voiceServiceResolver;
@@ -226,7 +228,8 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
             final @Reference AudioSourceRegistry audioSourceRegistry,
             final @Reference ConversationManager conversationManager,
             final @Reference InterpretationService interpretationService,
-            final @Reference SpeechSynthesizer speechSynthesizer, final @Reference VoiceI18nProvider i18nProvider,
+            final @Reference AudioSourceUsers audioSourceUsers, final @Reference SpeechSynthesizer speechSynthesizer,
+            final @Reference VoiceI18nProvider i18nProvider,
             final @Reference VoiceServiceResolver voiceServiceResolver) {
         this.localeProvider = localeProvider;
         this.audioManager = audioManager;
@@ -241,6 +244,7 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
         this.audioSourceRegistry = audioSourceRegistry;
         this.conversationManager = conversationManager;
         this.interpretationService = interpretationService;
+        this.audioSourceUsers = audioSourceUsers;
         this.speechSynthesizer = speechSynthesizer;
         this.i18nProvider = i18nProvider;
         this.voiceServiceResolver = voiceServiceResolver;
@@ -317,7 +321,7 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
         DialogAudioDriver audioDriver = new DialogAudioDriver(context);
         DialogFeedbackService feedbackService = new DialogFeedbackService(context, eventPublisher, audioManager);
         DialogProcessor processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
-                speechSynthesizer, i18nProvider, this);
+                audioSourceUsers, speechSynthesizer, i18nProvider, this);
 
         if (dialogProcessors.putIfAbsent(context.source().getId(), processor) != null) {
             throw new IllegalStateException(
@@ -389,7 +393,7 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
         DialogAudioDriver audioDriver = new DialogAudioDriver(context);
         DialogFeedbackService feedbackService = new DialogFeedbackService(context, eventPublisher, audioManager);
         var processor = new DialogProcessor(context, audioDriver, feedbackService, interpretationService,
-                speechSynthesizer, i18nProvider, this);
+                audioSourceUsers, speechSynthesizer, i18nProvider, this);
 
         if (activeProcessor == null) {
             logger.debug("Executing a simple dialog for source {} ({})", audioSource.getLabel(null),

@@ -62,6 +62,7 @@ import org.openhab.core.voice.internal.VoiceManagerConfiguration;
 import org.openhab.core.voice.internal.VoiceServiceResolver;
 import org.openhab.core.voice.internal.text.InterpretationService;
 import org.openhab.core.voice.internal.tts.SpeechSynthesizer;
+import org.openhab.core.voice.security.AudioSourceUsers;
 import org.openhab.core.voice.stt.STTException;
 import org.openhab.core.voice.stt.STTListener;
 import org.openhab.core.voice.stt.STTService;
@@ -124,7 +125,8 @@ public class DialogManagerImplTest {
 
         dialogManager = new DialogManagerImpl(localeProvider, audioManager, eventPublisher, storageService, ttsRegistry,
                 sttRegistry, ksRegistry, hliRegistry, audioSinkRegistry, audioSourceRegistry, conversationManager,
-                interpretationService, speechSynthesizer, i18nProvider, voiceServiceResolver);
+                interpretationService, mock(AudioSourceUsers.class), speechSynthesizer, i18nProvider,
+                voiceServiceResolver);
     }
 
     private DialogContext createValidContext(String sourceId, String sinkId)

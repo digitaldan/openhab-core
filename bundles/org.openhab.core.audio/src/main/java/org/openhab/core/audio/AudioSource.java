@@ -17,6 +17,7 @@ import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.openhab.core.auth.Authentication;
 import org.openhab.core.common.registry.Identifiable;
 
 /**
@@ -64,4 +65,16 @@ public interface AudioSource extends Identifiable<String> {
      * @throws AudioException If problem occurs obtaining the stream
      */
     AudioStream getInputStream(AudioFormat format) throws AudioException;
+
+    /**
+     * Returns the login of the device that provides this source, e.g. a browser or a speaker that logged in to openHAB
+     * to connect. What is said to this source is then done as its user.
+     *
+     * @return the login, with an empty username if the device was allowed to connect without a user, or {@code null} if
+     *         the source has no login, e.g. because openHAB opens the microphone itself
+     * @since 5.4.0
+     */
+    default @Nullable Authentication getAuthentication() {
+        return null;
+    }
 }

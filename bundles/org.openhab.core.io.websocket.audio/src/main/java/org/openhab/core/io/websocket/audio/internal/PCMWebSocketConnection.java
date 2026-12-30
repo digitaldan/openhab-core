@@ -33,6 +33,7 @@ import org.eclipse.jetty.websocket.api.annotations.OnWebSocketOpen;
 import org.eclipse.jetty.websocket.api.annotations.WebSocket;
 import org.openhab.core.audio.AudioSink;
 import org.openhab.core.audio.AudioSource;
+import org.openhab.core.auth.Authentication;
 import org.osgi.framework.ServiceRegistration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -74,6 +75,7 @@ public class PCMWebSocketConnection {
     private volatile @Nullable Session session;
     private final PCMWebSocketAdapter wsAdapter;
     private final ScheduledExecutorService executor;
+    private final Authentication authentication;
     private @Nullable ScheduledFuture<?> scheduledDisconnection;
 
     private boolean initialized = false;
@@ -86,9 +88,11 @@ public class PCMWebSocketConnection {
     private volatile @Nullable Object registration = null;
     private volatile boolean replaced = false;
 
-    public PCMWebSocketConnection(PCMWebSocketAdapter wsAdapter, ScheduledExecutorService executor) {
+    public PCMWebSocketConnection(PCMWebSocketAdapter wsAdapter, ScheduledExecutorService executor,
+            Authentication authentication) {
         this.wsAdapter = wsAdapter;
         this.executor = executor;
+        this.authentication = authentication;
     }
 
     public void sendAudio(byte[] id, byte[] b) {
@@ -279,7 +283,7 @@ public class PCMWebSocketConnection {
             }
         };
         // register source
-        var audioSource = this.audioSource = new PCMWebSocketAudioSource(getSourceId(id), label, this);
+        var audioSource = this.audioSource = new PCMWebSocketAudioSource(getSourceId(id), label, this, authentication);
         logger.debug("Registering audio source {}", audioSource.getId());
         audioComponentRegistrations.put(audioSource.getId(),
                 wsAdapter.bundleContext.registerService(AudioSource.class.getName(), audioSource, new Hashtable<>()));
