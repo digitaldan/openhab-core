@@ -35,6 +35,7 @@ import org.openhab.core.library.types.StringType;
 import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolException;
 import org.openhab.core.tool.ToolSource;
+import org.openhab.core.tool.UnrecoverableToolException;
 import org.openhab.core.tool.standard.internal.ToolUtil.ItemAndPermission;
 import org.openhab.core.types.StateDescription;
 import org.openhab.core.types.StateOption;
@@ -146,6 +147,65 @@ public class ToolUtilTest {
 
         ToolException exception = assertThrows(ToolException.class, () -> ToolUtil.resolveAndValidateItem(itemRegistry,
                 itemPermissionResolver, Map.of("itemName", ITEM_NAME), CALLER));
+        assertEquals("Item not found: " + ITEM_NAME, exception.getMessage());
+        assertNull(exception.getCause());
+    }
+
+    @Test
+    public void resolveAndValidateItemByNameReturnsItemAndPermission() throws ToolException {
+        for (ItemPermission permission : List.of(ItemPermission.READ_ONLY, ItemPermission.READ_WRITE)) {
+            when(itemPermissionResolver.getPermission(item, CALLER)).thenReturn(permission);
+
+            ItemAndPermission result = ToolUtil.resolveAndValidateItem(itemRegistry, itemPermissionResolver, ITEM_NAME,
+                    CALLER);
+
+            assertEquals(item, result.item());
+            assertEquals(permission, result.permission());
+        }
+    }
+
+    @Test
+    public void resolveAndValidateItemByNameHandlesDotPrefix() throws ToolException {
+        when(itemPermissionResolver.getPermission(item, CALLER)).thenReturn(ItemPermission.READ_ONLY);
+
+        assertEquals(item,
+                ToolUtil.resolveAndValidateItem(itemRegistry, itemPermissionResolver, ".." + ITEM_NAME, CALLER).item());
+    }
+
+    @Test
+    public void removeDotPrefixRemovesLeadingDots() {
+        assertEquals(ITEM_NAME, ToolUtil.removeDotPrefix("." + ITEM_NAME));
+        assertEquals(ITEM_NAME, ToolUtil.removeDotPrefix("......" + ITEM_NAME));
+    }
+
+    @Test
+    public void removeDotPrefixReturnsNameWithoutDotsUnchanged() {
+        assertEquals(ITEM_NAME, ToolUtil.removeDotPrefix(ITEM_NAME));
+        assertEquals("", ToolUtil.removeDotPrefix(""));
+    }
+
+    @Test
+    public void removeDotPrefixReturnsEmptyStringForOnlyDots() {
+        assertEquals("", ToolUtil.removeDotPrefix("..."));
+    }
+
+    @Test
+    public void resolveAndValidateItemByNameThrowsUnrecoverableLTEOnItemNotFound() throws ItemNotFoundException {
+        when(itemRegistry.getItem("UnknownItem")).thenThrow(new ItemNotFoundException("UnknownItem"));
+
+        ToolException exception = assertThrows(UnrecoverableToolException.class,
+                () -> ToolUtil.resolveAndValidateItem(itemRegistry, itemPermissionResolver, "UnknownItem", CALLER));
+        assertEquals("Item not found: UnknownItem", exception.getMessage());
+        assertInstanceOf(ItemNotFoundException.class, exception.getCause());
+    }
+
+    @Test
+    public void resolveAndValidateItemByNameThrowsUnrecoverableLTEOnNoAccess() {
+        when(itemPermissionResolver.getPermission(item, CALLER)).thenReturn(ItemPermission.NO_ACCESS);
+
+        // must not reveal that the Item exists
+        ToolException exception = assertThrows(UnrecoverableToolException.class,
+                () -> ToolUtil.resolveAndValidateItem(itemRegistry, itemPermissionResolver, ITEM_NAME, CALLER));
         assertEquals("Item not found: " + ITEM_NAME, exception.getMessage());
         assertNull(exception.getCause());
     }
