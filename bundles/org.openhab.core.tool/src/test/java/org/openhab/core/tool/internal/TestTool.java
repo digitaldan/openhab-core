@@ -23,6 +23,7 @@ import org.openhab.core.tool.Tool;
 import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolEffect;
+import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolInput;
 
 /**
@@ -31,10 +32,19 @@ import org.openhab.core.tool.ToolInput;
  * @author Dan Cunningham - Initial contribution
  */
 @NonNullByDefault
-record TestTool(String uid, ToolEffect effect, ToolAccess access, Set<String> tags) implements Tool {
+record TestTool(String uid, ToolEffect effect, @Nullable String group, @Nullable ToolAccess access,
+        Set<String> tags) implements Tool {
 
     TestTool(String uid) {
-        this(uid, ToolEffect.CHANGE, ToolAccess.LIMITED, Set.of());
+        this(uid, ToolEffect.CHANGE, Set.of());
+    }
+
+    TestTool(String uid, ToolEffect effect, Set<String> tags) {
+        this(uid, effect, ToolGroupRegistry.GENERAL, null, tags);
+    }
+
+    static TestTool inGroup(@Nullable String group) {
+        return new TestTool("tool", ToolEffect.CHANGE, group, null, Set.of());
     }
 
     @Override
@@ -68,7 +78,12 @@ record TestTool(String uid, ToolEffect effect, ToolAccess access, Set<String> ta
     }
 
     @Override
-    public ToolAccess getAccess() {
+    public @Nullable String getGroup() {
+        return group;
+    }
+
+    @Override
+    public @Nullable ToolAccess getAccess() {
         return access;
     }
 
