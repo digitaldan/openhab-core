@@ -46,6 +46,8 @@ import org.openhab.core.items.events.ItemEventFactory;
 import org.openhab.core.library.CoreItemFactory;
 import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.StringType;
+import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolSource;
 import org.openhab.core.types.Command;
 import org.openhab.core.types.State;
 import org.openhab.core.types.TypeParser;
@@ -55,6 +57,7 @@ import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpretationResult;
 import org.openhab.core.voice.text.InterpreterContext;
+import org.openhab.core.voice.text.InterpreterReply;
 import org.openhab.core.voice.text.UnrecoverableInterpretationException;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationException;
@@ -240,7 +243,8 @@ public abstract class AbstractRuleBasedInterpreter implements HumanLanguageInter
     }
 
     @Override
-    public String interpret(Locale locale, InterpreterContext interpreterContext) throws InterpretationException {
+    public InterpreterReply interpret(Locale locale, InterpreterContext interpreterContext)
+            throws InterpretationException {
         Conversation.Message message = interpreterContext.conversation().getLastMessage();
         if (message == null || message.role() != ConversationRole.USER) {
             throw new InterpretationException("Last conversation message is not a user message");
@@ -254,12 +258,18 @@ public abstract class AbstractRuleBasedInterpreter implements HumanLanguageInter
                 throw new UnrecoverableInterpretationException(errMsg != null ? errMsg : "Unknown conversation error");
             }
         }
-        return response;
+        return InterpreterReply.answer(response);
     }
 
     private String interpret(Locale locale, String text, @Nullable InterpreterContext interpreterContext)
             throws InterpretationException {
         ResourceBundle language = ResourceBundle.getBundle(LANGUAGE_SUPPORT, locale, LANGUAGE_SUPPORT_CONTROL);
+        ToolCaller caller = interpreterContext != null ? interpreterContext.caller()
+                : ToolCaller.anonymous(ToolSource.SENTENCE, null);
+        if (!itemPermissionResolver.canUseItems(caller)) {
+            // The same answer as for a text that is not understood, so it says nothing about the items.
+            throw new InterpretationException(language.getString(SORRY));
+        }
         Rule[] rules = getRules(locale);
         if (rules.length == 0) {
             throw new InterpretationException(

@@ -56,8 +56,6 @@ import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.HumanLanguageInterpreterRegistry;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationManager;
-import org.openhab.core.voice.text.interpreter.llm.LLMTool;
-import org.openhab.core.voice.text.interpreter.llm.LLMToolRegistry;
 import org.openhab.core.voice.tts.TTSService;
 import org.openhab.core.voice.tts.TTSServiceRegistry;
 import org.osgi.service.component.annotations.Activate;
@@ -87,7 +85,6 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
     private final AudioManager audioManager;
     private final EventPublisher eventPublisher;
     private final Storage<DialogRegistration> dialogRegistrationStorage;
-    private final LLMToolRegistry llmToolRegistry;
     private final TTSServiceRegistry ttsRegistry;
     private final STTServiceRegistry sttRegistry;
     private final KSServiceRegistry ksRegistry;
@@ -132,23 +129,6 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
 
         @Override
         public void updated(STTService oldElement, STTService element) {
-        }
-    };
-
-    private final RegistryChangeListener<LLMTool> llmToolListener = new RegistryChangeListener<>() {
-        @Override
-        public void added(LLMTool tool) {
-            scheduleDialogRegistrations();
-        }
-
-        @Override
-        public void removed(LLMTool tool) {
-            stopDialogs(
-                    dialog -> dialog.getContext().llmTools().stream().anyMatch(t -> t.getUID().equals(tool.getUID())));
-        }
-
-        @Override
-        public void updated(LLMTool oldElement, LLMTool element) {
         }
     };
 
@@ -239,8 +219,8 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
     @Activate
     public DialogManagerImpl(final @Reference LocaleProvider localeProvider, final @Reference AudioManager audioManager,
             final @Reference EventPublisher eventPublisher, final @Reference StorageService storageService,
-            final @Reference LLMToolRegistry llmToolRegistry, final @Reference TTSServiceRegistry ttsRegistry,
-            final @Reference STTServiceRegistry sttRegistry, final @Reference KSServiceRegistry ksRegistry,
+            final @Reference TTSServiceRegistry ttsRegistry, final @Reference STTServiceRegistry sttRegistry,
+            final @Reference KSServiceRegistry ksRegistry,
             final @Reference HumanLanguageInterpreterRegistry hliRegistry,
             final @Reference AudioSinkRegistry audioSinkRegistry,
             final @Reference AudioSourceRegistry audioSourceRegistry,
@@ -253,7 +233,6 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
         this.eventPublisher = eventPublisher;
         this.dialogRegistrationStorage = storageService.getStorage(DialogRegistration.class.getName(),
                 this.getClass().getClassLoader());
-        this.llmToolRegistry = llmToolRegistry;
         this.ttsRegistry = ttsRegistry;
         this.sttRegistry = sttRegistry;
         this.ksRegistry = ksRegistry;
@@ -271,7 +250,6 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
     protected void activate(Map<String, Object> config) {
         ksRegistry.addRegistryChangeListener(ksListener);
         sttRegistry.addRegistryChangeListener(sttListener);
-        llmToolRegistry.addRegistryChangeListener(llmToolListener);
         hliRegistry.addRegistryChangeListener(hliListener);
         ttsRegistry.addRegistryChangeListener(ttsListener);
         audioSinkRegistry.addRegistryChangeListener(audioSinkListener);
@@ -286,7 +264,6 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
         audioSinkRegistry.removeRegistryChangeListener(audioSinkListener);
         ttsRegistry.removeRegistryChangeListener(ttsListener);
         hliRegistry.removeRegistryChangeListener(hliListener);
-        llmToolRegistry.removeRegistryChangeListener(llmToolListener);
         sttRegistry.removeRegistryChangeListener(sttListener);
         ksRegistry.removeRegistryChangeListener(ksListener);
         dialogProcessors.values().forEach(DialogProcessor::stop);
@@ -320,7 +297,6 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
                 .withVoice(voiceServiceResolver.getDefaultVoice()) //
                 .withMelody(config.getListeningMelody()) //
                 .withListeningItem(config.getListeningItem()) //
-                .withLLMTools(llmToolRegistry.getAll()) //
                 .withSystemPrompt(config.getSystemPrompt());
     }
 
@@ -568,7 +544,7 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
                 TimeUnit.SECONDS);
     }
 
-    private void buildDialogRegistrations() {
+    void buildDialogRegistrations() {
         List<DialogRegistration> registrations;
         synchronized (dialogRegistrationStorage) {
             registrations = dialogRegistrationStorage.getValues().stream().filter(Objects::nonNull).toList();
@@ -589,7 +565,7 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
                         .withTTS(voiceServiceResolver.getTTS(dr.ttsId)) //
                         .withVoice(voiceServiceResolver.getVoice(dr.voiceId)) //
                         .withHLIs(hliRegistry.getByIds(dr.hliIds)) //
-                        .withLLMTools(llmToolRegistry.getByIds(dr.llmToolIds)) //
+                        .withToolIds(dr.llmToolIds) //
                         .withLocale(dr.locale) //
                         .withDialogGroup(dr.dialogGroup) //
                         .withConversation(conversation) //
@@ -614,6 +590,8 @@ public class DialogManagerImpl implements DialogManager, DialogProcessor.DialogE
                 logger.warn(
                         "Unable to start dialog registration for source '{}': {}. Unregister the dialog and register it again with a valid conversation id.",
                         dr.sourceId, e.getMessage());
+            } catch (RuntimeException e) {
+                logger.warn("Unable to start dialog registration for source '{}'", dr.sourceId, e);
             }
         }
     }

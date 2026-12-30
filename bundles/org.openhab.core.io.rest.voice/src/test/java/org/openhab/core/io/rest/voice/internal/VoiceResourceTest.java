@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -27,14 +28,16 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openhab.core.audio.AudioManager;
 import org.openhab.core.io.rest.LocaleService;
+import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolRegistry;
+import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.VoiceManager;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationArguments;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationManager;
-import org.openhab.core.voice.text.interpreter.llm.LLMTool;
-import org.openhab.core.voice.text.interpreter.llm.LLMToolRegistry;
 
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.core.Response;
@@ -51,10 +54,10 @@ public class VoiceResourceTest {
     private AudioManager audioManager = mock(AudioManager.class);
     private VoiceManager voiceManager = mock(VoiceManager.class);
     private ConversationManager conversationManager = mock(ConversationManager.class);
-    private LLMToolRegistry llmToolRegistry = mock(LLMToolRegistry.class);
+    private ToolRegistry toolRegistry = mock(ToolRegistry.class);
 
     private VoiceResource voiceResource = new VoiceResource(localeService, audioManager, voiceManager,
-            conversationManager, llmToolRegistry);
+            conversationManager, toolRegistry);
 
     @SuppressWarnings("unchecked")
     @Test
@@ -92,17 +95,18 @@ public class VoiceResourceTest {
     @SuppressWarnings("unchecked")
     @Test
     public void testGetLLMTools() {
-        LLMTool tool1 = mock(LLMTool.class);
+        Tool tool1 = mock(Tool.class);
         when(tool1.getUID()).thenReturn("tool-1");
         when(tool1.getLabel(any())).thenReturn("Tool 1");
         when(tool1.getDescription(any())).thenReturn("Description of tool 1");
 
-        LLMTool tool2 = mock(LLMTool.class);
+        Tool tool2 = mock(Tool.class);
         when(tool2.getUID()).thenReturn("tool-2");
         when(tool2.getLabel(any())).thenReturn("Tool 2");
         when(tool2.getDescription(any())).thenReturn("Description of tool 2");
 
-        when(llmToolRegistry.getAll()).thenReturn(List.of(tool1, tool2));
+        when(toolRegistry.getTools(ToolCaller.anonymous(ToolSource.MODEL, null), Set.of()))
+                .thenReturn(List.of(tool1, tool2));
 
         Response response = voiceResource.getLLMTools(null);
         assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
@@ -146,10 +150,24 @@ public class VoiceResourceTest {
         assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
         assertEquals("Done", response.getEntity());
 
-        request = new InterpretationRequestDTO("Turn on the kitchen lights", List.of(), null, List.of(), null);
+        request = new InterpretationRequestDTO("Turn on the kitchen lights", List.of(), null, null, null);
         response = voiceResource.interpret(null, request);
         assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
         assertEquals("Done", response.getEntity());
+    }
+
+    @Test
+    public void testInterpretJsonEmptyToolListOffersNoTools() throws InterpretationException {
+        HumanLanguageInterpreter hli = mock(HumanLanguageInterpreter.class);
+        when(voiceManager.getDefaultHLIs()).thenReturn(List.of(hli));
+        when(localeService.getLocale(null)).thenReturn(Locale.ENGLISH);
+        when(voiceManager.interpret("Hello", new InterpretationArguments("", "", "", null, Locale.ENGLISH)))
+                .thenReturn("Hi");
+
+        InterpretationRequestDTO request = new InterpretationRequestDTO("Hello", null, null, List.of(), null);
+        Response response = voiceResource.interpret(null, request);
+        assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
+        assertEquals("Hi", response.getEntity());
     }
 
     @Test

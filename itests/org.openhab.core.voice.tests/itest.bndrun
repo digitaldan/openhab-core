@@ -59,7 +59,6 @@ Fragment-Host: org.openhab.core.voice
 	org.openhab.core.audio;version='[5.4.0,5.4.1)',\
 	org.openhab.core.config.core;version='[5.4.0,5.4.1)',\
 	org.openhab.core.io.console;version='[5.4.0,5.4.1)',\
-	org.openhab.core.persistence;version='[5.4.0,5.4.1)',\
 	org.openhab.core.semantics;version='[5.4.0,5.4.1)',\
 	org.openhab.core.test;version='[5.4.0,5.4.1)',\
 	org.openhab.core.thing;version='[5.4.0,5.4.1)',\
