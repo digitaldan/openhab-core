@@ -50,6 +50,34 @@ final class ToolUtil {
     }
 
     /**
+     * Resolves an item by its name and validates that it exists and the caller has access to it.
+     *
+     * @param itemRegistry
+     * @param itemPermissionResolver
+     * @param itemName the item name, optionally with a dot prefix
+     * @param caller the caller
+     * @return the resolved item and its permission
+     * @throws ToolException if the item does not exist, or the caller has no access to it
+     */
+    public static ItemAndPermission resolveAndValidateItem(ItemRegistry itemRegistry,
+            ItemPermissionResolver itemPermissionResolver, String itemName, ToolCaller caller) throws ToolException {
+        String name = removeDotPrefix(itemName);
+        Item item;
+        try {
+            item = itemRegistry.getItem(name);
+        } catch (ItemNotFoundException e) {
+            throw new UnrecoverableToolException("Item not found: " + name, e);
+        }
+
+        ItemPermission permission = itemPermissionResolver.getPermission(item, caller);
+        if (permission == ItemPermission.NO_ACCESS) {
+            throw new UnrecoverableToolException("Item not found: " + name);
+        }
+
+        return new ItemAndPermission(item, permission);
+    }
+
+    /**
      * Resolves an item from the <code>itemName</code> parameter and validates that it exists and HLIs have access to
      * it.
      *
@@ -69,24 +97,18 @@ final class ToolUtil {
             throw new ToolException("Missing or invalid required parameter 'itemName'");
         }
 
+        return resolveAndValidateItem(itemRegistry, itemPermissionResolver, itemName, caller);
+    }
+
+    /**
+     * Removes the dot prefix of Item names, commonly added by LLMs when copying Item names over from the system prompt.
+     *
+     * @param itemName item name, optionally prefixed with dots: <code>...ItemName</code>
+     * @return item name without the dot prefix: <code>ItemName</code>
+     */
+    public static String removeDotPrefix(String itemName) {
         int lastDot = itemName.lastIndexOf('.');
-        if (lastDot != -1) {
-            itemName = itemName.substring(lastDot + 1);
-        }
-
-        Item item;
-        try {
-            item = itemRegistry.getItem(itemName);
-        } catch (ItemNotFoundException e) {
-            throw new UnrecoverableToolException("Item not found: " + itemName, e);
-        }
-
-        ItemPermission permission = itemPermissionResolver.getPermission(item, caller);
-        if (permission == ItemPermission.NO_ACCESS) {
-            throw new UnrecoverableToolException("Item not found: " + itemName);
-        }
-
-        return new ItemAndPermission(item, permission);
+        return lastDot != -1 ? itemName.substring(lastDot + 1) : itemName;
     }
 
     /**
