@@ -38,6 +38,8 @@ import org.openhab.core.tool.ToolCaller;
  * {@link ItemPermission#NO_ACCESS} if any of its (nested) members is. This does not change what its members
  * inherit.</li>
  * </ul>
+ * An administrator also chooses who may use Items at all, and who may use all of them whatever these rules say, see
+ * {@link #getPermission(Item, ToolCaller)}.
  *
  * @author Florian Hotze - Initial contribution
  */
@@ -74,8 +76,10 @@ public interface ItemPermissionResolver {
     ItemPermission getPermission(Item item);
 
     /**
-     * Returns the {@link ItemPermission} for an item and a caller. Callers with full access, see
-     * {@link org.openhab.core.tool.ToolPermissions}, can use all items.
+     * Returns the {@link ItemPermission} for an item and a caller. A caller who may not use the group
+     * {@link org.openhab.core.tool.ToolGroupRegistry#ITEMS} has no access to any item. A caller who may also use the
+     * group {@link org.openhab.core.tool.ToolGroupRegistry#UNSHARED_ITEMS} can read and command all items. For everyone
+     * else, it is the permission of the item.
      *
      * @param item the item to check
      * @param caller the caller
@@ -96,6 +100,18 @@ public interface ItemPermissionResolver {
      */
     default boolean isAccessible(Item item, ToolCaller caller) {
         return getPermission(item, caller) != ItemPermission.NO_ACCESS;
+    }
+
+    /**
+     * Returns whether a caller may use items at all, i.e. the group
+     * {@link org.openhab.core.tool.ToolGroupRegistry#ITEMS}.
+     *
+     * @param caller the caller
+     * @return true if the caller may use items, false if no item is accessible for the caller
+     * @since 5.4.0
+     */
+    default boolean canUseItems(ToolCaller caller) {
+        return true;
     }
 
     /**

@@ -27,6 +27,7 @@ import org.openhab.core.i18n.TimeZoneProvider;
 import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolException;
+import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolSource;
 
 /**
@@ -53,6 +54,11 @@ public class DateTimeToolTest {
     @Test
     public void getUIDReturnsCorrectId() {
         assertEquals(DateTimeTool.ID, tool.getUID());
+    }
+
+    @Test
+    public void toolBelongsToGeneralInformation() {
+        assertEquals(ToolGroupRegistry.GENERAL, tool.getGroup());
     }
 
     @Test
