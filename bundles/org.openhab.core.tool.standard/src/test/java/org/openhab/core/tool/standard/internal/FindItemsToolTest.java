@@ -47,6 +47,7 @@ import org.openhab.core.semantics.SemanticTags;
 import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolException;
+import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.security.ItemPermission;
 import org.openhab.core.voice.security.ItemPermissionResolver;
@@ -84,6 +85,11 @@ public class FindItemsToolTest {
     @Test
     public void getUIDReturnsCorrectId() {
         assertEquals(FindItemsTool.ID, tool.getUID());
+    }
+
+    @Test
+    public void toolBelongsToTheItems() {
+        assertEquals(ToolGroupRegistry.ITEMS, tool.getGroup());
     }
 
     @Test
