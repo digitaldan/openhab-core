@@ -28,6 +28,7 @@ import org.openhab.core.items.Metadata;
 import org.openhab.core.items.MetadataKey;
 import org.openhab.core.items.MetadataRegistry;
 import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolPermissions;
 import org.openhab.core.voice.internal.VoiceConfigurationConstants;
 import org.openhab.core.voice.security.ItemPermission;
@@ -164,15 +165,24 @@ public class ItemPermissionResolverImpl implements ItemPermissionResolver {
 
     @Override
     public ItemPermission getPermission(Item item, ToolCaller caller) {
-        if (!toolPermissions.hasAccess(caller)) {
+        if (!canUseItems(caller)) {
             return ItemPermission.NO_ACCESS;
         }
-        return toolPermissions.hasFullAccess(caller) ? ItemPermission.READ_WRITE : getPermission(item);
+        return canUseUnsharedItems(caller) ? ItemPermission.READ_WRITE : getPermission(item);
     }
 
     @Override
     public boolean isAccessible(Item item, ToolCaller caller) {
-        return toolPermissions.hasAccess(caller) && (toolPermissions.hasFullAccess(caller) || isAccessible(item));
+        return canUseItems(caller) && (canUseUnsharedItems(caller) || isAccessible(item));
+    }
+
+    @Override
+    public boolean canUseItems(ToolCaller caller) {
+        return toolPermissions.isAllowed(ToolGroupRegistry.ITEMS, caller);
+    }
+
+    private boolean canUseUnsharedItems(ToolCaller caller) {
+        return toolPermissions.isAllowed(ToolGroupRegistry.UNSHARED_ITEMS, caller);
     }
 
     @Override

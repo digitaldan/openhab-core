@@ -27,10 +27,10 @@ import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.items.events.ItemEventFactory;
 import org.openhab.core.tool.Tool;
-import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolException;
+import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolInput;
 import org.openhab.core.tool.ToolInputType;
 import org.openhab.core.types.Command;
@@ -100,8 +100,8 @@ public class ItemCommandTool implements Tool {
     }
 
     @Override
-    public ToolAccess getAccess() {
-        return ToolAccess.LIMITED;
+    public @Nullable String getGroup() {
+        return ToolGroupRegistry.ITEMS;
     }
 
     @Override

@@ -41,6 +41,7 @@ import org.openhab.core.tool.ToolEffect;
 import org.openhab.core.tool.ToolException;
 import org.openhab.core.tool.ToolExecutor.Outcome;
 import org.openhab.core.tool.ToolExecutor.Outcome.Status;
+import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolInput;
 import org.openhab.core.tool.ToolInputType;
 import org.openhab.core.tool.ToolProvider;
@@ -62,7 +63,10 @@ public class ToolExecutorImplTest {
     private final ToolServiceProvider provider = new ToolServiceProvider();
     private final TestRegistry registry = new TestRegistry();
     private final ToolExecutorImpl executor = new ToolExecutorImpl(registry,
-            new ToolPermissionsImpl(new AnonymousAccess(Map.of()), Map.of("fullAccess", true)), Duration.ofMillis(500));
+            new ToolPermissionsImpl(new AnonymousAccess(Map.of()),
+                    new TestGroupRegistry(Map.of(), new TestGroup(ToolGroupRegistry.GENERAL, ToolAccess.EVERYONE),
+                            new TestGroup("scripts", ToolAccess.ADMINISTRATORS))),
+            Duration.ofMillis(500));
 
     private @Nullable Map<String, Object> received;
 
@@ -77,8 +81,8 @@ public class ToolExecutorImplTest {
     }
 
     @Test
-    public void fullAccessToolIsNotFoundForUsers() {
-        add(new CallTool("admin", List.of(), ToolEffect.READ, ToolAccess.FULL, inputs -> "done"));
+    public void toolForAdministratorsIsNotFoundForUsers() {
+        add(new CallTool("admin", List.of(), ToolEffect.READ, "scripts", inputs -> "done"));
 
         assertThat(call("admin", Map.of()), is(new Outcome(Status.NOT_FOUND, "There is no tool 'admin'.")));
 
@@ -89,7 +93,7 @@ public class ToolExecutorImplTest {
 
     @Test
     public void riskyToolNeedsConfirmation() {
-        add(new CallTool("unlock", List.of(), ToolEffect.RISKY, ToolAccess.LIMITED, inputs -> "unlocked"));
+        add(new CallTool("unlock", List.of(), ToolEffect.RISKY, ToolGroupRegistry.GENERAL, inputs -> "unlocked"));
 
         assertThat(call("unlock", Map.of()), is(new Outcome(Status.NEEDS_CONFIRMATION, "unlock")));
         assertThat(executor.call("unlock", Map.of(), USER, true), is(new Outcome(Status.DONE, "unlocked")));
@@ -98,7 +102,7 @@ public class ToolExecutorImplTest {
     @Test
     public void inputsAreCheckedBeforeAskingForConfirmation() {
         add(new CallTool("unlock", List.of(new ToolInput("door", ToolInputType.STRING, "", true)), ToolEffect.RISKY,
-                ToolAccess.LIMITED, inputs -> "unlocked"));
+                ToolGroupRegistry.GENERAL, inputs -> "unlocked"));
 
         assertThat(call("unlock", Map.of()), is(new Outcome(Status.INVALID_INPUT, "Missing required input 'door'.")));
     }
@@ -162,16 +166,16 @@ public class ToolExecutorImplTest {
 
     @Test
     public void toolExceptionsSetTheStatus() {
-        add(new CallTool("declined", List.of(), ToolEffect.READ, ToolAccess.LIMITED, inputs -> {
+        add(new CallTool("declined", List.of(), ToolEffect.READ, ToolGroupRegistry.GENERAL, inputs -> {
             throw new ToolDeclinedException("not mine");
         }));
-        add(new CallTool("stopped", List.of(), ToolEffect.READ, ToolAccess.LIMITED, inputs -> {
+        add(new CallTool("stopped", List.of(), ToolEffect.READ, ToolGroupRegistry.GENERAL, inputs -> {
             throw new UnrecoverableToolException("read-only");
         }));
-        add(new CallTool("failed", List.of(), ToolEffect.READ, ToolAccess.LIMITED, inputs -> {
+        add(new CallTool("failed", List.of(), ToolEffect.READ, ToolGroupRegistry.GENERAL, inputs -> {
             throw new ToolException("try again");
         }));
-        add(new CallTool("broken", List.of(), ToolEffect.READ, ToolAccess.LIMITED, inputs -> {
+        add(new CallTool("broken", List.of(), ToolEffect.READ, ToolGroupRegistry.GENERAL, inputs -> {
             throw new IllegalStateException("bug");
         }));
 
@@ -184,7 +188,7 @@ public class ToolExecutorImplTest {
     @Test
     public void slowToolTimesOutAndIsInterrupted() throws InterruptedException {
         CountDownLatch interrupted = new CountDownLatch(1);
-        add(new CallTool("slow", List.of(), ToolEffect.READ, ToolAccess.LIMITED, inputs -> {
+        add(new CallTool("slow", List.of(), ToolEffect.READ, ToolGroupRegistry.GENERAL, inputs -> {
             try {
                 Thread.sleep(Duration.ofMinutes(1));
             } catch (InterruptedException e) {
@@ -199,7 +203,7 @@ public class ToolExecutorImplTest {
 
     @Test
     public void timeoutOfTheToolReplacesTheDefault() {
-        add(new CallTool("slow", List.of(), ToolEffect.READ, ToolAccess.LIMITED, inputs -> {
+        add(new CallTool("slow", List.of(), ToolEffect.READ, ToolGroupRegistry.GENERAL, inputs -> {
             try {
                 Thread.sleep(Duration.ofSeconds(1));
             } catch (InterruptedException e) {
@@ -215,7 +219,7 @@ public class ToolExecutorImplTest {
     public void failingToolMetadataIsReturnedAsFailure() {
         Tool broken = mock(Tool.class);
         when(broken.getUID()).thenReturn("broken");
-        when(broken.getAccess()).thenReturn(ToolAccess.LIMITED);
+        when(broken.getGroup()).thenReturn(ToolGroupRegistry.GENERAL);
         when(broken.getEffect()).thenReturn(ToolEffect.READ);
         when(broken.getInputs(any())).thenThrow(new IllegalStateException("bug"));
         add(broken);
@@ -232,7 +236,7 @@ public class ToolExecutorImplTest {
     }
 
     private Tool recording(List<ToolInput> inputs) {
-        return new CallTool("record", inputs, ToolEffect.CHANGE, ToolAccess.LIMITED, values -> {
+        return new CallTool("record", inputs, ToolEffect.CHANGE, ToolGroupRegistry.GENERAL, values -> {
             received = values;
             return "ok";
         });
@@ -246,11 +250,11 @@ public class ToolExecutorImplTest {
         provider.addTool(tool, Map.of());
     }
 
-    private record CallTool(String uid, List<ToolInput> inputs, ToolEffect effect, ToolAccess access, Call action,
+    private record CallTool(String uid, List<ToolInput> inputs, ToolEffect effect, String group, Call action,
             @Nullable Duration timeout) implements Tool {
 
-        CallTool(String uid, List<ToolInput> inputs, ToolEffect effect, ToolAccess access, Call action) {
-            this(uid, inputs, effect, access, action, null);
+        CallTool(String uid, List<ToolInput> inputs, ToolEffect effect, String group, Call action) {
+            this(uid, inputs, effect, group, action, null);
         }
 
         @Override
@@ -284,8 +288,8 @@ public class ToolExecutorImplTest {
         }
 
         @Override
-        public ToolAccess getAccess() {
-            return access;
+        public @Nullable String getGroup() {
+            return group;
         }
 
         @Override
@@ -297,7 +301,9 @@ public class ToolExecutorImplTest {
     private static class TestRegistry extends ToolRegistryImpl {
 
         TestRegistry() {
-            super(new ToolPermissionsImpl(new AnonymousAccess(Map.of()), Map.of("fullAccess", true)));
+            super(new ToolPermissionsImpl(new AnonymousAccess(Map.of()),
+                    new TestGroupRegistry(Map.of(), new TestGroup(ToolGroupRegistry.GENERAL, ToolAccess.EVERYONE),
+                            new TestGroup("scripts", ToolAccess.ADMINISTRATORS))));
         }
 
         void add(ToolProvider toolProvider) {

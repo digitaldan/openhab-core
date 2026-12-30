@@ -29,6 +29,7 @@ import org.openhab.core.tool.ToolAccess;
 import org.openhab.core.tool.ToolCaller;
 import org.openhab.core.tool.ToolContext;
 import org.openhab.core.tool.ToolEffect;
+import org.openhab.core.tool.ToolGroupRegistry;
 import org.openhab.core.tool.ToolInput;
 import org.openhab.core.tool.ToolProvider;
 import org.openhab.core.tool.ToolSource;
@@ -63,11 +64,10 @@ public class ToolRegistryImplTest {
 
     @Test
     public void getToolsFiltersByTagAndPermission() {
-        provider.addTool(new TestTool("b-light", ToolEffect.CHANGE, ToolAccess.LIMITED, Set.of("home")), Map.of());
-        provider.addTool(new TestTool("a-state", ToolEffect.READ, ToolAccess.LIMITED, Set.of("home", "local")),
-                Map.of());
-        provider.addTool(new TestTool("admin", ToolEffect.READ, ToolAccess.FULL, Set.of("home")), Map.of());
-        provider.addTool(new TestTool("weather", ToolEffect.READ, ToolAccess.LIMITED, Set.of("external")), Map.of());
+        provider.addTool(new TestTool("b-light", ToolEffect.CHANGE, Set.of("home")), Map.of());
+        provider.addTool(new TestTool("a-state", ToolEffect.READ, Set.of("home", "local")), Map.of());
+        provider.addTool(new TestTool("admin", ToolEffect.READ, "scripts", null, Set.of("home")), Map.of());
+        provider.addTool(new TestTool("weather", ToolEffect.READ, Set.of("external")), Map.of());
 
         ToolCaller user = ToolCaller.anonymous(ToolSource.MODEL, null);
 
@@ -80,8 +80,8 @@ public class ToolRegistryImplTest {
 
     @Test
     public void toolWithTheHighestRankingIsProvided() {
-        TestTool older = new TestTool("light", ToolEffect.CHANGE, ToolAccess.LIMITED, Set.of());
-        TestTool newer = new TestTool("light", ToolEffect.READ, ToolAccess.LIMITED, Set.of());
+        TestTool older = new TestTool("light", ToolEffect.CHANGE, Set.of());
+        TestTool newer = new TestTool("light", ToolEffect.READ, Set.of());
 
         provider.addTool(newer, Map.of(Constants.SERVICE_RANKING, 10, Constants.SERVICE_ID, 2L));
         provider.addTool(older, Map.of(Constants.SERVICE_ID, 1L));
@@ -96,8 +96,8 @@ public class ToolRegistryImplTest {
 
     @Test
     public void removingAToolThatIsNotProvidedKeepsTheProvidedOne() {
-        TestTool older = new TestTool("light", ToolEffect.CHANGE, ToolAccess.LIMITED, Set.of());
-        TestTool newer = new TestTool("light", ToolEffect.READ, ToolAccess.LIMITED, Set.of());
+        TestTool older = new TestTool("light", ToolEffect.CHANGE, Set.of());
+        TestTool newer = new TestTool("light", ToolEffect.READ, Set.of());
 
         provider.addTool(older, Map.of(Constants.SERVICE_ID, 1L));
         provider.addTool(newer, Map.of(Constants.SERVICE_RANKING, 10, Constants.SERVICE_ID, 2L));
@@ -157,7 +157,8 @@ public class ToolRegistryImplTest {
     private static class TestRegistry extends ToolRegistryImpl {
 
         TestRegistry() {
-            super(new ToolPermissionsImpl(new AnonymousAccess(Map.of()), Map.of("fullAccess", true)));
+            super(new ToolPermissionsImpl(new AnonymousAccess(Map.of()),
+                    new TestGroupRegistry(Map.of(), new TestGroup(ToolGroupRegistry.GENERAL, ToolAccess.EVERYONE))));
         }
 
         void add(ToolProvider toolProvider) {
