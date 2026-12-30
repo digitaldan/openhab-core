@@ -17,6 +17,7 @@ import static org.openhab.core.auth.oauth2client.internal.Keyword.CLIENT_CREDENT
 import static org.openhab.core.auth.oauth2client.internal.Keyword.CLIENT_ID;
 import static org.openhab.core.auth.oauth2client.internal.Keyword.CLIENT_SECRET;
 import static org.openhab.core.auth.oauth2client.internal.Keyword.CODE;
+import static org.openhab.core.auth.oauth2client.internal.Keyword.CODE_VERIFIER;
 import static org.openhab.core.auth.oauth2client.internal.Keyword.GRANT_TYPE;
 import static org.openhab.core.auth.oauth2client.internal.Keyword.PASSWORD;
 import static org.openhab.core.auth.oauth2client.internal.Keyword.REDIRECT_URI;
@@ -32,9 +33,11 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.Base64;
+import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.regex.Pattern;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -43,6 +46,7 @@ import org.eclipse.jetty.client.FormRequestContent;
 import org.eclipse.jetty.client.HttpClient;
 import org.eclipse.jetty.client.Request;
 import org.eclipse.jetty.client.StringRequestContent;
+import org.eclipse.jetty.client.WWWAuthenticationProtocolHandler;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpMethod;
 import org.eclipse.jetty.http.HttpStatus;
@@ -50,6 +54,7 @@ import org.eclipse.jetty.util.Fields;
 import org.openhab.core.auth.client.oauth2.AccessTokenResponse;
 import org.openhab.core.auth.client.oauth2.AccessTokenResponseExtraFieldsAdapterFactory;
 import org.openhab.core.auth.client.oauth2.OAuthException;
+import org.openhab.core.auth.client.oauth2.OAuthHttpException;
 import org.openhab.core.auth.client.oauth2.OAuthResponseException;
 import org.openhab.core.io.net.http.HttpClientFactory;
 import org.openhab.core.library.types.DateTimeType;
@@ -78,6 +83,8 @@ public class OAuthConnector {
     private static final String HTTP_CLIENT_CONSUMER_NAME = "OAuthConnector";
     private static final int TIMEOUT_SECONDS = 10;
     private static final String FORM_CONTENT_TYPE = "application/x-www-form-urlencoded";
+    private static final Pattern LINE_BREAK_OR_CONTROL = Pattern.compile("\\R|\\p{Cntrl}");
+    private static final int MAX_LOGGED_LENGTH = 200;
 
     protected final HttpClientFactory httpClientFactory;
 
@@ -114,19 +121,19 @@ public class OAuthConnector {
                             JsonObject jsonObject = json.getAsJsonObject();
                             JsonElement jsonElement;
                             jsonElement = jsonObject.get("error");
-                            if (jsonElement != null) {
+                            if (jsonElement != null && jsonElement.isJsonPrimitive()) {
                                 result.setError(jsonElement.getAsString());
                             }
                             jsonElement = jsonObject.get("error_description");
-                            if (jsonElement != null) {
+                            if (jsonElement != null && jsonElement.isJsonPrimitive()) {
                                 result.setErrorDescription(jsonElement.getAsString());
                             }
                             jsonElement = jsonObject.get("error_uri");
-                            if (jsonElement != null) {
+                            if (jsonElement != null && jsonElement.isJsonPrimitive()) {
                                 result.setErrorUri(jsonElement.getAsString());
                             }
                             jsonElement = jsonObject.get("state");
-                            if (jsonElement != null) {
+                            if (jsonElement != null && jsonElement.isJsonPrimitive()) {
                                 result.setState(jsonElement.getAsString());
                             }
                             return result;
@@ -155,6 +162,24 @@ public class OAuthConnector {
      */
     public String getAuthorizationUrl(String authorizationEndpoint, String clientId, @Nullable String redirectURI,
             @Nullable String state, @Nullable String scope) {
+        return getAuthorizationUrl(authorizationEndpoint, clientId, redirectURI, state, scope, Map.of());
+    }
+
+    /**
+     * Authorization Code Grant, with further query parameters
+     *
+     * @param authorizationEndpoint The end point of the authorization provider that performs authorization of the
+     *            resource owner
+     * @param clientId Client identifier (will be URL-encoded)
+     * @param redirectURI RFC 6749 section 3.1.2 (will be URL-encoded)
+     * @param state Recommended to enhance security (will be URL-encoded)
+     * @param scope Optional space separated list of scope (will be URL-encoded)
+     * @param extraParameters Further query parameters, added in iteration order (will be URL-encoded)
+     *
+     * @return A URL based on the authorizationEndpoint, with query parameters added.
+     */
+    public String getAuthorizationUrl(String authorizationEndpoint, String clientId, @Nullable String redirectURI,
+            @Nullable String state, @Nullable String scope, Map<String, String> extraParameters) {
         StringBuilder authorizationUrl = new StringBuilder(authorizationEndpoint);
 
         if (authorizationUrl.indexOf("?") == -1) {
@@ -174,6 +199,9 @@ public class OAuthConnector {
         if (scope != null) {
             authorizationUrl.append("&scope=").append(URLEncoder.encode(scope, StandardCharsets.UTF_8));
         }
+        extraParameters.forEach(
+                (name, value) -> authorizationUrl.append('&').append(URLEncoder.encode(name, StandardCharsets.UTF_8))
+                        .append('=').append(URLEncoder.encode(value, StandardCharsets.UTF_8)));
 
         return authorizationUrl.toString();
     }
@@ -269,12 +297,44 @@ public class OAuthConnector {
     public AccessTokenResponse grantTypeAuthorizationCode(String tokenUrl, String authorizationCode, String clientId,
             @Nullable String clientSecret, @Nullable String redirectUrl, boolean supportsBasicAuth)
             throws OAuthResponseException, OAuthException, IOException {
+        return grantTypeAuthorizationCode(tokenUrl, authorizationCode, clientId, clientSecret, redirectUrl,
+                supportsBasicAuth, null);
+    }
+
+    /**
+     * Authorization Code Grant - part (E), with the code verifier of PKCE
+     *
+     * @see <a href="https://datatracker.ietf.org/doc/html/rfc7636#section-4.5">rfc7636 section-4.5</a>
+     *
+     * @param tokenUrl URL of the oauth provider that accepts access token requests.
+     * @param authorizationCode to be used to trade with the oauth provider for access token
+     * @param clientId The client identifier issued to the client during the registration process
+     * @param clientSecret The client secret. The client MAY omit the parameter if the client secret is an empty string.
+     * @param redirectUrl is the http request parameter which tells the oauth provider the URI to redirect the
+     *            user-agent. This may/ may not be present as per agreement with the oauth provider.
+     * @param supportsBasicAuth Determines whether the oauth client should use HTTP Authorization header to the oauth
+     *            provider
+     * @param codeVerifier The code verifier whose challenge was sent in the authorization request, or null if PKCE
+     *            was not used
+     * @return Access Token
+     * @throws IOException IO/ network exceptions
+     * @throws OAuthException Other exceptions
+     * @throws OAuthResponseException Error codes given by authorization provider, as in RFC 6749 section 5.2 Error
+     *             Response
+     */
+    public AccessTokenResponse grantTypeAuthorizationCode(String tokenUrl, String authorizationCode, String clientId,
+            @Nullable String clientSecret, @Nullable String redirectUrl, boolean supportsBasicAuth,
+            @Nullable String codeVerifier) throws OAuthResponseException, OAuthException, IOException {
         HttpClient httpClient = null;
         try {
             httpClient = createHttpClient(tokenUrl);
             Request request = getMethod(httpClient, tokenUrl);
             Fields fields = initFields(GRANT_TYPE, AUTHORIZATION_CODE, CODE, authorizationCode, REDIRECT_URI,
                     redirectUrl);
+            // Put after the extra fields, so that none of them replaces it.
+            if (codeVerifier != null) {
+                fields.put(CODE_VERIFIER, codeVerifier);
+            }
 
             setAuthentication(clientId, clientSecret, request, fields, supportsBasicAuth);
             return doRequest(AUTHORIZATION_CODE, httpClient, request, fields);
@@ -317,8 +377,9 @@ public class OAuthConnector {
     }
 
     private Request getMethod(HttpClient httpClient, String tokenUrl) {
-        Request request = httpClient.newRequest(tokenUrl).method(HttpMethod.POST).timeout(TIMEOUT_SECONDS,
-                TimeUnit.SECONDS);
+        // A redirect is not followed, so that the grant and the client secret only go to the token URL.
+        Request request = httpClient.newRequest(tokenUrl).method(HttpMethod.POST).followRedirects(false)
+                .timeout(TIMEOUT_SECONDS, TimeUnit.SECONDS);
         request.headers(f -> {
             f.add(HttpHeader.ACCEPT, "application/json");
             f.add(HttpHeader.ACCEPT_CHARSET, StandardCharsets.UTF_8.name());
@@ -348,7 +409,7 @@ public class OAuthConnector {
 
         for (int i = 0; i < parameters.length; i += 2) {
             if (i + 1 < parameters.length && parameters[i] != null && parameters[i + 1] != null) {
-                logger.debug("Oauth request parameter {}, value {}", parameters[i], parameters[i + 1]);
+                logger.debug("Oauth request parameter {}", parameters[i]);
                 fields.add(parameters[i], parameters[i + 1]);
             }
         }
@@ -356,12 +417,24 @@ public class OAuthConnector {
         Fields tmpExtraFields = extraFields;
         if (tmpExtraFields != null) {
             for (Fields.Field extra : tmpExtraFields) {
-                logger.debug("Oauth request (extra) parameter {}, value {}", extra.getName(), extra.getValue());
+                logger.debug("Oauth request (extra) parameter {}", extra.getName());
                 fields.put(extra);
             }
         }
 
         return fields;
+    }
+
+    /**
+     * Makes a text of the server fit for the log: one line of limited length.
+     */
+    static String forLog(@Nullable String text) {
+        // Gson sets a field to null if the answer says so.
+        if (text == null) {
+            return "";
+        }
+        String line = LINE_BREAK_OR_CONTROL.matcher(text).replaceAll(" ");
+        return line.length() <= MAX_LOGGED_LENGTH ? line : line.substring(0, MAX_LOGGED_LENGTH) + "...";
     }
 
     private AccessTokenResponse doRequest(final String grantType, HttpClient httpClient, final Request request,
@@ -384,7 +457,8 @@ public class OAuthConnector {
                 case HttpStatus.OK_200 -> {
                     AccessTokenResponse jsonResponse = gson.fromJson(content, AccessTokenResponse.class);
                     if (jsonResponse == null) {
-                        throw new OAuthException("Empty response content when deserializing AccessTokenResponse");
+                        throw new OAuthHttpException("Empty response content when deserializing AccessTokenResponse",
+                                statusCode);
                     }
                     jsonResponse.setCreatedOn(Instant.now()); // this is not supplied by the response
                     logger.debug("grant type {} to URL {} success", grantType, request.getURI());
@@ -393,10 +467,12 @@ public class OAuthConnector {
                 case HttpStatus.BAD_REQUEST_400 -> {
                     OAuthResponseException errorResponse = gson.fromJson(content, OAuthResponseException.class);
                     if (errorResponse == null) {
-                        throw new OAuthException("Empty response content when deserializing OAuthResponseException");
+                        throw new OAuthHttpException("Empty response content when deserializing OAuthResponseException",
+                                statusCode);
                     }
                     logger.error("grant type {} to URL {} failed with error code {}, description {}", grantType,
-                            request.getURI(), errorResponse.getError(), errorResponse.getErrorDescription());
+                            request.getURI(), forLog(errorResponse.getError()),
+                            forLog(errorResponse.getErrorDescription()));
 
                     throw errorResponse;
                 }
@@ -419,21 +495,23 @@ public class OAuthConnector {
                         errorResponse.setError("invalid_client");
                     }
                     logger.debug("grant type {} to URL {} failed with HTTP 401, error: {}, description: {}", grantType,
-                            request.getURI(), errorResponse.getError(), errorResponse.getErrorDescription());
+                            request.getURI(), forLog(errorResponse.getError()),
+                            forLog(errorResponse.getErrorDescription()));
                     throw errorResponse;
                 }
                 default -> {
                     logger.error("grant type {} to URL {} failed with HTTP response code {}", grantType,
                             request.getURI(), statusCode);
-                    throw new OAuthException("Bad http response, http code " + statusCode);
+                    throw new OAuthHttpException("Bad http response, http code " + statusCode, statusCode);
                 }
             }
         } catch (InterruptedException | TimeoutException | ExecutionException e) {
             throw new IOException("Exception in oauth communication, grant type " + grantType, e);
         } catch (JsonSyntaxException e) {
-            throw new OAuthException(String.format(
-                    "Unable to deserialize json into AccessTokenResponse/OAuthResponseException. httpCode: %d json: %s: %s",
-                    statusCode, content, e.getMessage()), e);
+            // The content is left out, because it may hold tokens.
+            throw new OAuthHttpException(String.format(
+                    "Unable to deserialize json into AccessTokenResponse/OAuthResponseException. httpCode: %d: %s",
+                    statusCode, e.getMessage()), statusCode, e);
         }
     }
 
@@ -459,6 +537,10 @@ public class OAuthConnector {
                 throw new OAuthException("Exception while starting httpClient, tokenUrl: " + tokenUrl, e);
             }
         }
+        // Token endpoints may answer a refused grant with 401 and a JSON error but no WWW-Authenticate header (RFC 6749
+        // section 5.2), which this handler would turn into a failure before the error can be read. It is added when
+        // the client starts.
+        httpClient.getProtocolHandlers().remove(WWWAuthenticationProtocolHandler.NAME);
         return httpClient;
     }
 

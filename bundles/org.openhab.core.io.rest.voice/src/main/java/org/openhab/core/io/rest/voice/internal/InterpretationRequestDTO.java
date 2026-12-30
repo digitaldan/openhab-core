@@ -33,6 +33,6 @@ public record InterpretationRequestDTO(
         @Schema(description = "Conversation ID for multi-turn context, if not blank it must match "
                 + ConversationManager.CONVERSATION_ID_REGEX
                 + "; if absent or blank, the conversation is not persisted") @Nullable String conversationId,
-        @Schema(description = "List of LLM tool IDs, or [\"*\"] for all", defaultValue = "[\"*\"]") @Nullable List<String> llmTools,
+        @Schema(description = "List of LLM tool IDs; absent or [\"*\"] for all tools the user may use, empty for none", defaultValue = "[\"*\"]") @Nullable List<String> llmTools,
         @Schema(description = "Location item ID to contextualize the command") @Nullable String locationItem) {
 }

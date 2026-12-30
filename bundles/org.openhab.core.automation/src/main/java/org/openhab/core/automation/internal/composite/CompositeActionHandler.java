@@ -23,6 +23,7 @@ import java.util.StringTokenizer;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.automation.Action;
+import org.openhab.core.automation.handler.ActionFailedException;
 import org.openhab.core.automation.handler.ActionHandler;
 import org.openhab.core.automation.type.CompositeActionType;
 import org.openhab.core.automation.type.Output;
@@ -68,11 +69,19 @@ public class CompositeActionHandler extends AbstractCompositeModuleHandler<Actio
         final Map<String, @Nullable Object> result = new HashMap<>();
         final List<Action> children = getChildren();
         final Map<String, Object> compositeContext = getCompositeContext(context);
+        ActionFailedException firstFailure = null;
         for (Action child : children) {
             ActionHandler childHandler = moduleHandlerMap.get(child);
             Map<String, Object> childContext = Collections.unmodifiableMap(getChildContext(child, compositeContext));
-            Map<String, @Nullable Object> childResults = childHandler == null ? null
-                    : childHandler.execute(childContext);
+            Map<String, @Nullable Object> childResults;
+            try {
+                childResults = childHandler == null ? null : childHandler.execute(childContext);
+            } catch (ActionFailedException e) {
+                if (firstFailure == null) {
+                    firstFailure = e;
+                }
+                continue;
+            }
             if (childResults != null) {
                 for (Entry<String, @Nullable Object> childResult : childResults.entrySet()) {
                     String childOutputName = child.getId() + "." + childResult.getKey();
@@ -90,6 +99,9 @@ public class CompositeActionHandler extends AbstractCompositeModuleHandler<Actio
                 }
             }
 
+        }
+        if (firstFailure != null) {
+            throw firstFailure;
         }
         return !result.isEmpty() ? result : null;
     }

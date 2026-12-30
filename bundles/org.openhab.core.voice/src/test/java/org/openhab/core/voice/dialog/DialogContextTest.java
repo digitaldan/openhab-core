@@ -25,7 +25,6 @@ import org.openhab.core.audio.AudioSink;
 import org.openhab.core.audio.AudioSource;
 import org.openhab.core.voice.stt.STTService;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
-import org.openhab.core.voice.text.interpreter.llm.LLMTool;
 import org.openhab.core.voice.tts.TTSService;
 
 /**
@@ -37,18 +36,24 @@ import org.openhab.core.voice.tts.TTSService;
 public class DialogContextTest {
 
     @Test
-    public void withLLMToolsClearsToolsEvenIfAlreadySet() {
-        DialogContext.Builder builder = new DialogContext.Builder("keyword", Locale.ENGLISH)
-                .withSource(mock(AudioSource.class)).withSink(mock(AudioSink.class)).withSTT(mock(STTService.class))
-                .withTTS(mock(TTSService.class)).withHLI(mock(HumanLanguageInterpreter.class));
+    public void allToolsAreOfferedByDefault() {
+        assertEquals(List.of("*"), builder().build().toolIds());
+    }
 
-        LLMTool tool = mock(LLMTool.class);
-        builder.withLLMTools(List.of(tool));
-        DialogContext contextWithTools = builder.build();
-        assertEquals(List.of(tool), contextWithTools.llmTools());
+    @Test
+    public void withToolIdsReplacesTheToolIds() {
+        DialogContext.Builder builder = builder();
 
-        builder.withLLMTools(List.of());
-        DialogContext contextCleared = builder.build();
-        assertTrue(contextCleared.llmTools().isEmpty());
+        builder.withToolIds(List.of("item-command"));
+        assertEquals(List.of("item-command"), builder.build().toolIds());
+
+        builder.withToolIds(List.of());
+        assertTrue(builder.build().toolIds().isEmpty());
+    }
+
+    private static DialogContext.Builder builder() {
+        return new DialogContext.Builder("keyword", Locale.ENGLISH).withSource(mock(AudioSource.class))
+                .withSink(mock(AudioSink.class)).withSTT(mock(STTService.class)).withTTS(mock(TTSService.class))
+                .withHLI(mock(HumanLanguageInterpreter.class));
     }
 }

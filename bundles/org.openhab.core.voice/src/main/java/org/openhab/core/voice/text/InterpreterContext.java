@@ -16,16 +16,36 @@ import java.util.Collection;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.text.conversation.Conversation;
-import org.openhab.core.voice.text.interpreter.llm.LLMTool;
 
 /**
  * Context passed to the {@link HumanLanguageInterpreter}
  * when interpreting a new input text.
  *
  * @author Miguel Álvarez Díez - Initial contribution
+ * @author Dan Cunningham - Add caller
+ *
+ * @param conversation the conversation, ending with the new user message
+ * @param tools the tools available to the interpreter
+ * @param locationItem the name of the location Item the request refers to, or {@code null} if unknown
+ * @param systemPrompt the system prompt for a model, or {@code null} if none
+ * @param caller the caller of the request
+ * @param canReply whether the user can reply to the answer in the same conversation, e.g. to confirm a tool call;
+ *            {@code false} if the conversation is discarded after the request
  */
 @NonNullByDefault
-public record InterpreterContext(Conversation conversation, Collection<LLMTool> tools, @Nullable String locationItem,
-        @Nullable String systemPrompt) {
+public record InterpreterContext(Conversation conversation, Collection<Tool> tools, @Nullable String locationItem,
+        @Nullable String systemPrompt, ToolCaller caller, boolean canReply) {
+
+    /**
+     * Creates a context for a caller without an authenticated user, see {@link ToolCaller#anonymous}, who can reply
+     * in the same conversation.
+     */
+    public InterpreterContext(Conversation conversation, Collection<Tool> tools, @Nullable String locationItem,
+            @Nullable String systemPrompt) {
+        this(conversation, tools, locationItem, systemPrompt, ToolCaller.anonymous(ToolSource.MODEL, null), true);
+    }
 }

@@ -14,8 +14,10 @@ package org.openhab.core.automation.integration.test;
 
 import static org.hamcrest.CoreMatchers.*;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasSize;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -29,7 +31,12 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -39,18 +46,26 @@ import org.junit.jupiter.api.Test;
 import org.openhab.core.automation.Action;
 import org.openhab.core.automation.Condition;
 import org.openhab.core.automation.ManagedRuleProvider;
+import org.openhab.core.automation.Module;
 import org.openhab.core.automation.Rule;
 import org.openhab.core.automation.Rule.TemplateState;
 import org.openhab.core.automation.RuleManager;
 import org.openhab.core.automation.RuleProvider;
 import org.openhab.core.automation.RuleRegistry;
+import org.openhab.core.automation.RuleRunResult;
+import org.openhab.core.automation.RuleRunResult.Outcome;
 import org.openhab.core.automation.RuleStatus;
+import org.openhab.core.automation.RuleToolCall;
 import org.openhab.core.automation.Trigger;
 import org.openhab.core.automation.Visibility;
 import org.openhab.core.automation.events.RuleAddedEvent;
 import org.openhab.core.automation.events.RuleRemovedEvent;
 import org.openhab.core.automation.events.RuleStatusInfoEvent;
 import org.openhab.core.automation.events.RuleUpdatedEvent;
+import org.openhab.core.automation.handler.ActionFailedException;
+import org.openhab.core.automation.handler.BaseActionModuleHandler;
+import org.openhab.core.automation.handler.ModuleHandler;
+import org.openhab.core.automation.handler.ModuleHandlerFactory;
 import org.openhab.core.automation.internal.RuleEngineImpl;
 import org.openhab.core.automation.internal.module.factory.CoreModuleHandlerFactory;
 import org.openhab.core.automation.template.RuleTemplate;
@@ -85,6 +100,13 @@ import org.openhab.core.service.StartLevelService;
 import org.openhab.core.storage.StorageService;
 import org.openhab.core.test.java.JavaOSGiTest;
 import org.openhab.core.thing.ThingRegistry;
+import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolContext;
+import org.openhab.core.tool.ToolExecutor;
+import org.openhab.core.tool.ToolGroupRegistry;
+import org.openhab.core.tool.ToolRegistry;
+import org.openhab.core.tool.ToolSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -96,6 +118,9 @@ import org.slf4j.LoggerFactory;
  */
 @NonNullByDefault
 public class AutomationIntegrationTest extends JavaOSGiTest {
+
+    private static final String RESULT_ACTION_TYPE = "test.ResultAction";
+    private static final ToolContext TOOL_CONTEXT = ToolContext.of(ToolCaller.anonymous(ToolSource.MODEL, null), null);
 
     private final Logger logger = LoggerFactory.getLogger(AutomationIntegrationTest.class);
     private @Nullable EventPublisher eventPublisher;
@@ -110,6 +135,9 @@ public class AutomationIntegrationTest extends JavaOSGiTest {
 
     private @Nullable Event ruleEvent;
     private @Nullable Event itemEvent;
+
+    private final List<String> ranActions = new CopyOnWriteArrayList<>();
+    private volatile CountDownLatch release = new CountDownLatch(0);
 
     @BeforeEach
     public void before() {
@@ -549,6 +577,340 @@ public class AutomationIntegrationTest extends JavaOSGiTest {
         }, 3000, 100);
 
         ruleRegistry.remove(rule.getUID());
+    }
+
+    @Test
+    public void assertThatRunAsyncWithResultReportsACompletedRun() throws Exception {
+        Rule rule = addResultRule(List.of(), List.of(resultAction("first", "ok")));
+
+        RuleRunResult result = ruleEngine.runAsyncWithResult(rule.getUID(), true, Map.of("input", "value")).get(5,
+                TimeUnit.SECONDS);
+
+        assertThat(result.outcome(), is(Outcome.COMPLETED));
+        assertThat(result.error(), is(nullValue()));
+        assertThat(result.context().get("input"), is("value"));
+        assertThat(result.context().get("first.ran"), is(true));
+        ruleRegistry.remove(rule.getUID());
+    }
+
+    @Test
+    public void assertThatRunAsyncWithResultReportsUnmetConditions() throws Exception {
+        Condition lampIsOn = ModuleBuilder.createCondition().withId("lampIsOn").withTypeUID("core.ItemStateCondition")
+                .withConfiguration(new Configuration(Map.of("itemName", "myLampItem", "operator", "=", "state", "ON")))
+                .build();
+        Rule rule = addResultRule(List.of(lampIsOn), List.of(resultAction("first", "ok")));
+
+        RuleRunResult result = ruleEngine.runAsyncWithResult(rule.getUID(), true, null).get(5, TimeUnit.SECONDS);
+
+        assertThat(result.outcome(), is(Outcome.CONDITIONS_NOT_MET));
+        assertThat(result.context().get("first.ran"), is(nullValue()));
+        ruleRegistry.remove(rule.getUID());
+    }
+
+    @Test
+    public void assertThatRunAsyncWithResultReportsAFailedAction() throws Exception {
+        Rule rule = addResultRule(List.of(), List.of(resultAction("first", "error"), resultAction("second", "ok")));
+
+        RuleRunResult result = ruleEngine.runAsyncWithResult(rule.getUID(), true, null).get(5, TimeUnit.SECONDS);
+
+        assertThat(result.outcome(), is(Outcome.FAILED));
+        assertThat(result.error(), is(instanceOf(IllegalStateException.class)));
+        assertThat(result.context().get("second.ran"), is(true));
+        ruleRegistry.remove(rule.getUID());
+    }
+
+    @Test
+    public void assertThatRunAsyncWithResultReportsAHandledActionFailure() throws Exception {
+        Rule rule = addResultRule(List.of(), List.of(resultAction("first", "handled"), resultAction("second", "ok")));
+
+        RuleRunResult result = ruleEngine.runAsyncWithResult(rule.getUID(), true, null).get(5, TimeUnit.SECONDS);
+
+        assertThat(result.outcome(), is(Outcome.FAILED));
+        assertThat(result.error(), is(instanceOf(ActionFailedException.class)));
+        assertThat(result.context().get("second.ran"), is(true));
+        ruleRegistry.remove(rule.getUID());
+    }
+
+    @Test
+    public void assertThatATriggeredRunGoesOnAfterAHandledActionFailure() throws Exception {
+        Trigger trigger = ModuleBuilder.createTrigger().withId("trigger").withTypeUID("core.GenericEventTrigger")
+                .withConfiguration(
+                        new Configuration(Map.of("topic", "openhab/items/resultRuleItem/*", "types", "ItemStateEvent")))
+                .build();
+        Rule rule = addResultRule(List.of(trigger), List.of(),
+                List.of(resultAction("first", "handled"), resultAction("second", "ok")));
+
+        Objects.requireNonNull(eventPublisher).post(ItemEventFactory.createStateEvent("resultRuleItem", OnOffType.ON));
+
+        waitForAssert(() -> {
+            assertThat(ranActions, contains("first", "second"));
+        });
+        ruleRegistry.remove(rule.getUID());
+    }
+
+    @Test
+    public void assertThatRunAsyncWithResultReportsARuleThatDoesNotRun() throws Exception {
+        assertThat(ruleEngine.runAsyncWithResult("noSuchRule", true, null).get(5, TimeUnit.SECONDS).outcome(),
+                is(Outcome.NOT_RUN));
+        assertThrows(ExecutionException.class,
+                () -> ruleEngine.runAsync("noSuchRule", true, null).get(5, TimeUnit.SECONDS));
+
+        Rule rule = addResultRule(List.of(), List.of(resultAction("first", "ok")));
+        ruleEngine.setEnabled(rule.getUID(), false);
+
+        RuleRunResult result = ruleEngine.runAsyncWithResult(rule.getUID(), true, null).get(5, TimeUnit.SECONDS);
+
+        assertThat(result.outcome(), is(Outcome.NOT_RUN));
+        assertThat(ranActions, hasSize(0));
+        ruleRegistry.remove(rule.getUID());
+    }
+
+    @Test
+    public void assertThatRunAsyncWithResultDoesNotRunBeforeTheRuleEngineStarts() throws Exception {
+        Rule rule = addResultRule(List.of(), List.of(resultAction("first", "ok")));
+        RuleEngineImpl engine = (RuleEngineImpl) ruleEngine;
+
+        engine.onReadyMarkerRemoved(new ReadyMarker("", ""));
+        try {
+            assertThat(ruleEngine.runAsyncWithResult(rule.getUID(), false, null).get(5, TimeUnit.SECONDS).outcome(),
+                    is(Outcome.NOT_RUN));
+            assertThat(ranActions, hasSize(0));
+        } finally {
+            engine.onReadyMarkerAdded(new ReadyMarker("", ""));
+            waitForAssert(() -> assertThat(engine.isStarted(), is(true)), 5000, 100);
+        }
+
+        assertThat(ruleEngine.runAsyncWithResult(rule.getUID(), false, null).get(5, TimeUnit.SECONDS).outcome(),
+                is(Outcome.COMPLETED));
+        ruleRegistry.remove(rule.getUID());
+    }
+
+    @Test
+    public void assertThatARunCancelledBeforeItStartsIsSkipped() throws Exception {
+        release = new CountDownLatch(1);
+        Rule rule = addResultRule(List.of(), List.of(resultAction("first", "block")));
+        Future<RuleRunResult> running = ruleEngine.runAsyncWithResult(rule.getUID(), false, null);
+        waitForAssert(() -> {
+            assertThat(ranActions, hasSize(1));
+        });
+        Future<RuleRunResult> queued = ruleEngine.runAsyncWithResult(rule.getUID(), false, null);
+
+        queued.cancel(false);
+        release.countDown();
+
+        assertThat(running.get(5, TimeUnit.SECONDS).outcome(), is(Outcome.COMPLETED));
+        assertThat(ruleEngine.runAsyncWithResult(rule.getUID(), false, null).get(5, TimeUnit.SECONDS).outcome(),
+                is(Outcome.COMPLETED));
+        assertThat(ranActions, hasSize(2));
+        ruleRegistry.remove(rule.getUID());
+    }
+
+    @Test
+    public void assertThatCancellingARunningRunKeepsTheNextOneWaiting() throws Exception {
+        release = new CountDownLatch(1);
+        Rule rule = addResultRule(List.of(), List.of(resultAction("first", "block")));
+        Future<RuleRunResult> running = ruleEngine.runAsyncWithResult(rule.getUID(), false, null);
+        waitForAssert(() -> {
+            assertThat(ranActions, hasSize(1));
+        });
+
+        running.cancel(false);
+        Future<RuleRunResult> next = ruleEngine.runAsyncWithResult(rule.getUID(), false, null);
+        release.countDown();
+
+        assertThat(next.get(5, TimeUnit.SECONDS).outcome(), is(Outcome.COMPLETED));
+        assertThat(ranActions, hasSize(2));
+        ruleRegistry.remove(rule.getUID());
+    }
+
+    @Test
+    public void assertThatDisablingARuleEndsItsQueuedRuns() throws Exception {
+        release = new CountDownLatch(1);
+        Rule rule = addResultRule(List.of(), List.of(resultAction("first", "block")));
+        Future<RuleRunResult> running = ruleEngine.runAsyncWithResult(rule.getUID(), false, null);
+        waitForAssert(() -> {
+            assertThat(ranActions, hasSize(1));
+        });
+        Future<RuleRunResult> queued = ruleEngine.runAsyncWithResult(rule.getUID(), false, null);
+        Future<Map<String, @Nullable Object>> queuedAsync = ruleEngine.runAsync(rule.getUID(), false, null);
+
+        ruleEngine.setEnabled(rule.getUID(), false);
+        release.countDown();
+
+        assertThat(queued.get(5, TimeUnit.SECONDS).outcome(), is(Outcome.NOT_RUN));
+        assertThrows(CancellationException.class, () -> queuedAsync.get(5, TimeUnit.SECONDS));
+        assertThat(running.get(5, TimeUnit.SECONDS).outcome(), is(Outcome.COMPLETED));
+        assertThat(ranActions, hasSize(1));
+        ruleRegistry.remove(rule.getUID());
+    }
+
+    @Test
+    public void assertThatRunAsyncWithResultReportsARunStoppedPartway() throws Exception {
+        release = new CountDownLatch(1);
+        Rule rule = addResultRule(List.of(), List.of(resultAction("first", "block"), resultAction("second", "ok")));
+        Future<RuleRunResult> running = ruleEngine.runAsyncWithResult(rule.getUID(), false, null);
+        waitForAssert(() -> {
+            assertThat(ranActions, hasSize(1));
+        });
+
+        ruleEngine.setEnabled(rule.getUID(), false);
+        release.countDown();
+
+        RuleRunResult result = running.get(5, TimeUnit.SECONDS);
+        assertThat(result.outcome(), is(Outcome.STOPPED));
+        assertThat(result.error(), is(nullValue()));
+        assertThat(ranActions, contains("first"));
+        ruleRegistry.remove(rule.getUID());
+    }
+
+    @Test
+    public void assertThatTheToolOfARuleFollowsTheRule() {
+        ToolRegistry toolRegistry = Objects.requireNonNull(getService(ToolRegistry.class));
+        ToolExecutor toolExecutor = Objects.requireNonNull(getService(ToolExecutor.class));
+        Rule rule = addResultRule(List.of(toolTrigger()), List.of(), List.of(resultAction("first", "reply")));
+        String toolUID = "rule:" + rule.getUID();
+
+        waitForAssert(() -> assertThat(toolRegistry.get(toolUID), is(notNullValue())), 3000, 100);
+        Tool tool = Objects.requireNonNull(toolRegistry.get(toolUID));
+        assertThat(tool.getDescription(null), is("Plays a station"));
+        assertThat(tool.getSentences(null), contains("play {station}"));
+        assertThat(tool.getGroup(), is(ToolGroupRegistry.RULE_TOOLS));
+        assertThat(toolExecutor.call(toolUID, Map.of("station", "Jazz"), TOOL_CONTEXT, false),
+                is(new ToolExecutor.Outcome(ToolExecutor.Outcome.Status.DONE, "Playing Jazz")));
+
+        ruleEngine.setEnabled(rule.getUID(), false);
+        waitForAssert(() -> assertThat(toolRegistry.get(toolUID), is(nullValue())), 3000, 100);
+
+        ruleEngine.setEnabled(rule.getUID(), true);
+        waitForAssert(() -> assertThat(toolRegistry.get(toolUID), is(notNullValue())), 3000, 100);
+
+        ruleRegistry.update(RuleBuilder.create(rule).withName("Radio").withTriggers(List.of(toolTrigger())).build());
+        waitForAssert(() -> {
+            Tool updated = toolRegistry.get(toolUID);
+            assertThat(updated, is(notNullValue()));
+            assertThat(Objects.requireNonNull(updated).getLabel(null), is("Radio"));
+        }, 3000, 100);
+
+        ruleRegistry.remove(rule.getUID());
+        waitForAssert(() -> assertThat(toolRegistry.get(toolUID), is(nullValue())), 3000, 100);
+    }
+
+    @Test
+    public void assertThatARuleToolDeclinesWhenConditionsAreNotMet() {
+        ToolRegistry toolRegistry = Objects.requireNonNull(getService(ToolRegistry.class));
+        ToolExecutor toolExecutor = Objects.requireNonNull(getService(ToolExecutor.class));
+        Condition lampIsOn = ModuleBuilder.createCondition().withId("lampIsOn").withTypeUID("core.ItemStateCondition")
+                .withConfiguration(new Configuration(Map.of("itemName", "myLampItem", "operator", "=", "state", "ON")))
+                .build();
+        Rule rule = addResultRule(List.of(toolTrigger()), List.of(lampIsOn), List.of(resultAction("first", "reply")));
+        String toolUID = "rule:" + rule.getUID();
+        waitForAssert(() -> assertThat(toolRegistry.get(toolUID), is(notNullValue())), 3000, 100);
+
+        ToolExecutor.Outcome outcome = toolExecutor.call(toolUID, Map.of("station", "Jazz"), TOOL_CONTEXT, false);
+
+        assertThat(outcome.status(), is(ToolExecutor.Outcome.Status.DECLINED));
+        ruleRegistry.remove(rule.getUID());
+    }
+
+    private Trigger toolTrigger() {
+        return ModuleBuilder.createTrigger().withId("tool").withTypeUID("core.ToolCallTrigger")
+                .withConfiguration(new Configuration(Map.of("description", "Plays a station", "inputs",
+                        List.of("station | string | true"), "sentences", List.of("play {station}"))))
+                .build();
+    }
+
+    /**
+     * @param mode {@code ok}, {@code error} to throw an error, {@code handled} to throw an
+     *            {@link ActionFailedException}, {@code block} to wait for {@link #release}, or {@code reply} to reply
+     *            to the call of the tool trigger {@code tool}
+     */
+    private Action resultAction(String id, String mode) {
+        return ModuleBuilder.createAction().withId(id).withTypeUID(RESULT_ACTION_TYPE)
+                .withConfiguration(new Configuration(Map.of("mode", mode))).build();
+    }
+
+    private Rule addResultRule(List<Condition> conditions, List<Action> actions) {
+        return addResultRule(List.of(), conditions, actions);
+    }
+
+    /**
+     * Adds a rule whose actions are of a test type. Such an action adds its ID to {@link #ranActions}. It outputs
+     * {@code ran} unless its mode makes it fail.
+     */
+    private Rule addResultRule(List<Trigger> triggers, List<Condition> conditions, List<Action> actions) {
+        ActionType actionType = new ActionType(RESULT_ACTION_TYPE,
+                List.of(ConfigDescriptionParameterBuilder.create("mode", ConfigDescriptionParameter.Type.TEXT).build()),
+                null);
+        registerService(new ModuleTypeProvider() {
+            @Override
+            public void addProviderChangeListener(ProviderChangeListener<ModuleType> listener) {
+            }
+
+            @Override
+            public Collection<ModuleType> getAll() {
+                return Set.of(actionType);
+            }
+
+            @Override
+            public void removeProviderChangeListener(ProviderChangeListener<ModuleType> listener) {
+            }
+
+            @Override
+            @SuppressWarnings("unchecked")
+            public <T extends ModuleType> @Nullable T getModuleType(String uid, @Nullable Locale locale) {
+                return RESULT_ACTION_TYPE.equals(uid) ? (T) actionType : null;
+            }
+
+            @Override
+            @SuppressWarnings("unchecked")
+            public <T extends ModuleType> Collection<T> getModuleTypes(@Nullable Locale locale) {
+                return (Collection<T>) Set.of(actionType);
+            }
+        });
+        registerService(new ModuleHandlerFactory() {
+            @Override
+            public Collection<String> getTypes() {
+                return Set.of(RESULT_ACTION_TYPE);
+            }
+
+            @Override
+            public @Nullable ModuleHandler getHandler(Module module, String ruleUID) {
+                return new BaseActionModuleHandler((Action) module) {
+                    @Override
+                    public @Nullable Map<String, @Nullable Object> execute(Map<String, Object> context) {
+                        ranActions.add(module.getId());
+                        switch (String.valueOf(module.getConfiguration().get("mode"))) {
+                            case "error" -> throw new IllegalStateException("Action failed on purpose");
+                            case "handled" -> throw new ActionFailedException("Action failed on purpose");
+                            case "block" -> {
+                                try {
+                                    release.await(5, TimeUnit.SECONDS);
+                                } catch (InterruptedException e) {
+                                    Thread.currentThread().interrupt();
+                                }
+                            }
+                            case "reply" -> ((RuleToolCall) Objects.requireNonNull(context.get("tool.toolCall")))
+                                    .reply("Playing " + context.get("tool.station"));
+                            default -> {
+                            }
+                        }
+                        return Map.of("ran", true);
+                    }
+                };
+            }
+
+            @Override
+            public void ungetHandler(Module module, String ruleUID, ModuleHandler handler) {
+            }
+        });
+
+        Rule rule = RuleBuilder.create("resultRule" + new Random().nextInt()).withTriggers(triggers)
+                .withConditions(conditions).withActions(actions).build();
+        ruleRegistry.add(rule);
+        waitForAssert(() -> {
+            assertThat(ruleEngine.getStatus(rule.getUID()), is(RuleStatus.IDLE));
+        }, 3000, 100);
+        return rule;
     }
 
     @Test

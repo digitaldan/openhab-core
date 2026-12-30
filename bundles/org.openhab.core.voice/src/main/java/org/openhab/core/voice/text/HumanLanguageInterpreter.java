@@ -82,7 +82,7 @@ public interface HumanLanguageInterpreter extends Identifiable<String> {
      *           to the {@link Conversation} provided in the {@link InterpreterContext}:
      *           <ul>
      *           <li>Tool calls must be serialized with
-     *           {@link org.openhab.core.voice.text.interpreter.llm.LLMToolCall#toJson()} and added as
+     *           {@link org.openhab.core.voice.text.conversation.ToolCall#toJson()} and added as
      *           {@link ConversationRole#TOOL_CALL} message.</li>
      *           <li>Tool call results must be added as {@link ConversationRole#TOOL_RETURN} message.</li>
      *           <li>Interpreter thinking must be added as {@link ConversationRole#THINKING} message.</li>
@@ -91,9 +91,10 @@ public interface HumanLanguageInterpreter extends Identifiable<String> {
      *
      * @param locale language of the text (given by a {@link Locale})
      * @param interpreterContext the context for the interpretation
-     * @return a human language response
+     * @return the reply, which can be a question to the user
      */
-    default String interpret(Locale locale, InterpreterContext interpreterContext) throws InterpretationException {
+    default InterpreterReply interpret(Locale locale, InterpreterContext interpreterContext)
+            throws InterpretationException {
         Conversation.Message message = interpreterContext.conversation().getLastMessage();
         if (message == null || message.role() != ConversationRole.USER) {
             throw new InterpretationException("Last conversation message is not a user message");
@@ -105,7 +106,7 @@ public interface HumanLanguageInterpreter extends Identifiable<String> {
             String errMsg = e.getMessage();
             throw new UnrecoverableInterpretationException(errMsg != null ? errMsg : "Unknown conversation error");
         }
-        return response;
+        return InterpreterReply.answer(response);
     }
 
     /**

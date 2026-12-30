@@ -243,14 +243,20 @@ public final class AccessTokenResponse implements Serializable, Cloneable {
                 && Objects.equals(this.extraFields, that.extraFields);
     }
 
-    @Override
-    /*
-     * Warning: the toString() function may returns sensitive information that should not go into the log.
-     *
+    /**
+     * Describes the response for the log. The tokens and the extra fields are left out. It only tells whether a token
+     * is set and how many extra fields there are.
      */
+    @Override
     public String toString() {
-        return "AccessTokenResponse [accessToken=" + accessToken + ", tokenType=" + tokenType + ", expiresIn="
-                + expiresIn + ", refreshToken=" + refreshToken + ", scope=" + scope + ", state=" + state
-                + ", createdOn=" + createdOn + ", extraFields= " + extraFields + "]";
+        // Gson sets the extra fields to null if a stored response says so.
+        int extraFieldCount = Objects.requireNonNullElse(extraFields, Map.of()).size();
+        return "AccessTokenResponse [accessToken=" + hidden(accessToken) + ", tokenType=" + tokenType + ", expiresIn="
+                + expiresIn + ", refreshToken=" + hidden(refreshToken) + ", scope=" + scope + ", state=" + state
+                + ", createdOn=" + createdOn + ", extraFieldCount=" + extraFieldCount + "]";
+    }
+
+    private static String hidden(@Nullable String secret) {
+        return secret == null ? "null" : "<hidden>";
     }
 }

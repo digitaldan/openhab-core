@@ -143,6 +143,29 @@ public interface RuleManager {
     }
 
     /**
+     * The method skips triggers and executes the actions of the rule asynchronously. The conditions are only checked
+     * if {@code considerConditions} is {@code true}. The context might be {@code null}.
+     * <p>
+     * <b>Note:</b> This method will return immediately. To wait for the execution to be completed, call
+     * {@link Future#get()} on the returned {@link Future}.
+     *
+     * @param ruleUID uid of the rule whose actions should be executed.
+     * @param considerConditions if {@code true} the conditions of the rule will be checked.
+     * @param context the context that is passed to the conditions and the actions of the rule.
+     * @return A {@link Future} containing the {@link RuleRunResult} with the outcome of the run and a copy of the
+     *         rule context, including possible return values. Cancelling it before the run starts skips the run.
+     * @throws UnsupportedOperationException If asynchronous execution isn't supported by the {@link RuleManager}
+     *             implementation.
+     * @since 5.4.0
+     *
+     * @implNote The default implementation throws an {@link UnsupportedOperationException}.
+     */
+    default Future<RuleRunResult> runAsyncWithResult(String ruleUID, boolean considerConditions,
+            @Nullable Map<String, @Nullable Object> context) {
+        throw new UnsupportedOperationException("runAsyncWithResult() isn't implemented by " + getClass().getName());
+    }
+
+    /**
      * Simulates the execution of all rules with tag 'Schedule' for the given time interval.
      * The result is sorted ascending by execution time.
      *

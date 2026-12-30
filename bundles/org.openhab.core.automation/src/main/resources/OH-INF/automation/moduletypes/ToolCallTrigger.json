@@ -1,0 +1,101 @@
+{
+	"triggers": [
+		{
+			"uid": "core.ToolCallTrigger",
+			"label": "the rule is called as a tool",
+			"description": "Makes the rule a tool that models, MCP clients and sentences can call. The rule gets the inputs of the call as outputs of this trigger.",
+			"configDescriptions": [
+				{
+					"name": "description",
+					"type": "TEXT",
+					"label": "Description",
+					"description": "what the tool does and when to use it. Models read it to choose a tool. Defaults to the description of the rule.",
+					"required": false
+				},
+				{
+					"name": "inputs",
+					"type": "TEXT",
+					"label": "Inputs",
+					"description": "one input per line, as name | type | required | description. The type is boolean, string, number or integer, and required is true or false.",
+					"required": false,
+					"multiple": true
+				},
+				{
+					"name": "sentences",
+					"type": "TEXT",
+					"label": "Sentences",
+					"description": "sentences that call the tool without a model, one per line. Use {name} for the input with that name and [ ] for optional words. {location} only matches the name of a location.",
+					"required": false,
+					"multiple": true
+				},
+				{
+					"name": "effect",
+					"type": "TEXT",
+					"label": "Effect",
+					"description": "what calling the tool does. Risky calls from a model or a sentence must be confirmed by the user.",
+					"required": false,
+					"default": "change",
+					"options": [
+						{
+							"label": "Read only",
+							"value": "read"
+						},
+						{
+							"label": "Change",
+							"value": "change"
+						},
+						{
+							"label": "Risky",
+							"value": "risky"
+						}
+					]
+				},
+				{
+					"name": "access",
+					"type": "TEXT",
+					"label": "Who may use it",
+					"description": "who may use the tool. Leave it empty to use the setting for \"Rules as tools\" in the AI Tools settings. Nobody can use the tool while that is off.",
+					"required": false,
+					"options": [
+						{
+							"label": "Nobody",
+							"value": "OFF"
+						},
+						{
+							"label": "Everyone",
+							"value": "EVERYONE"
+						},
+						{
+							"label": "Users who are logged in",
+							"value": "USERS"
+						},
+						{
+							"label": "Administrators",
+							"value": "ADMINISTRATORS"
+						}
+					]
+				}
+			],
+			"outputs": [
+				{
+					"name": "toolCall",
+					"type": "org.openhab.core.automation.RuleToolCall",
+					"label": "Tool Call",
+					"description": "the call, to reply to it or decline it"
+				},
+				{
+					"name": "text",
+					"type": "java.lang.String",
+					"label": "Text",
+					"description": "the text the user spoke or typed when a sentence matched"
+				},
+				{
+					"name": "location",
+					"type": "java.lang.String",
+					"label": "Location",
+					"description": "the name of the location Item the call refers to"
+				}
+			]
+		}
+	]
+}

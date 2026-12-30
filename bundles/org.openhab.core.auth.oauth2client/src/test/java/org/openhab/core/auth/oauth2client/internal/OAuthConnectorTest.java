@@ -52,6 +52,7 @@ class OAuthConnectorTest {
             throws InterruptedException, TimeoutException, ExecutionException {
         when(httpClientFactory.createHttpClient(anyString())).thenReturn(httpClient);
         when(httpClient.isStarted()).thenReturn(true);
+        when(httpClient.getProtocolHandlers()).thenReturn(new HttpClient().getProtocolHandlers());
         when(httpClient.newRequest(anyString())).thenReturn(request);
         when(request.send()).thenReturn(contentResponse);
         when(contentResponse.getStatus()).thenReturn(statusCode);
@@ -167,5 +168,19 @@ class OAuthConnectorTest {
         chunk.release();
         assertTrue(body.contains("grant_type=password"), body);
         assertTrue(body.contains("password=p%C3%A4%26ss"), body);
+    }
+
+    /**
+     * A text of the server must reach the log as one line of limited length.
+     */
+    @Test
+    void testForLogKeepsServerTextToOneShortLine() {
+        assertEquals("", OAuthConnector.forLog(null));
+        assertEquals("invalid_grant", OAuthConnector.forLog("invalid_grant"));
+        assertEquals("", OAuthConnector.forLog(""));
+        assertEquals("first second third", OAuthConnector.forLog("first\r\nsecond\nthird"));
+        assertEquals("a b c", OAuthConnector.forLog("a\u001bb\u2028c"));
+        assertEquals("x".repeat(200), OAuthConnector.forLog("x".repeat(200)));
+        assertEquals("x".repeat(200) + "...", OAuthConnector.forLog("x".repeat(5000)));
     }
 }

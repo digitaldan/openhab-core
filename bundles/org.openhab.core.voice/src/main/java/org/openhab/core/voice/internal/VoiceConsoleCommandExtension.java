@@ -22,8 +22,10 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.MissingResourceException;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -32,6 +34,7 @@ import org.openhab.core.OpenHAB;
 import org.openhab.core.audio.AudioException;
 import org.openhab.core.audio.AudioManager;
 import org.openhab.core.audio.FileAudioStream;
+import org.openhab.core.auth.Role;
 import org.openhab.core.i18n.LocaleProvider;
 import org.openhab.core.io.console.Console;
 import org.openhab.core.io.console.extensions.AbstractConsoleCommandExtension;
@@ -40,6 +43,10 @@ import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemNotFoundException;
 import org.openhab.core.items.ItemNotUniqueException;
 import org.openhab.core.items.ItemRegistry;
+import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolRegistry;
+import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.VoiceManager;
 import org.openhab.core.voice.dialog.DialogContext;
 import org.openhab.core.voice.dialog.DialogRegistration;
@@ -51,8 +58,6 @@ import org.openhab.core.voice.text.InterpretationArguments;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationManager;
-import org.openhab.core.voice.text.interpreter.llm.LLMTool;
-import org.openhab.core.voice.text.interpreter.llm.LLMToolRegistry;
 import org.openhab.core.voice.tts.TTSService;
 import org.openhab.core.voice.tts.Voice;
 import org.osgi.service.component.annotations.Activate;
@@ -87,7 +92,14 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
     private static final String SUBCMD_KEYWORD_SPOTTERS = "keywordspotters";
     private static final String SUBCMD_STT_SERVICES = "sttservices";
     private static final String SUBCMD_TTS_SERVICES = "ttsservices";
+    private static final String SUBCMD_TOOLS = "tools";
+    // 5.2.0 shipped these names, so they are still accepted but no longer shown in the usage
     private static final String SUBCMD_LLM_TOOLS = "llmtools";
+    private static final String PARAM_LLM_TOOLS = "llm-tools";
+    private static final String PARAM_TOOLS = "tools";
+    // only administrators can use the console
+    private static final ToolCaller CONSOLE_CALLER = new ToolCaller(ToolSource.MODEL, null, Set.of(Role.ADMIN),
+            "console");
     private static final String SUBCMD_ITEMS = "items";
     private static final String SUBCMD_CONVERSATION = "conversation";
     private static final String SUBCMD_CONVERSATION_REMOVE = "conversationremove";
@@ -98,14 +110,14 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
     private final VoiceManager voiceManager;
     private final AudioManager audioManager;
     private final LocaleProvider localeProvider;
-    private final LLMToolRegistry llmToolRegistry;
+    private final ToolRegistry toolRegistry;
     private final ItemPermissionResolver itemPermissionResolver;
 
     @Activate
     public VoiceConsoleCommandExtension(final @Reference ConversationManager conversationManager,
             final @Reference VoiceManager voiceManager, final @Reference AudioManager audioManager,
             final @Reference LocaleProvider localeProvider, final @Reference ItemRegistry itemRegistry,
-            final @Reference LLMToolRegistry llmToolRegistry,
+            final @Reference ToolRegistry toolRegistry,
             final @Reference ItemPermissionResolver itemPermissionResolver) {
         super("voice", "Commands around voice enablement features.");
         this.conversationManager = conversationManager;
@@ -113,7 +125,7 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
         this.audioManager = audioManager;
         this.localeProvider = localeProvider;
         this.itemRegistry = itemRegistry;
-        this.llmToolRegistry = llmToolRegistry;
+        this.toolRegistry = toolRegistry;
         this.itemPermissionResolver = itemPermissionResolver;
     }
 
@@ -123,30 +135,30 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
                 SUBCMD_TRANSCRIBE + " [--source <source>]|[--file <file>] [--stt <stt>] [--locale <locale>]",
                 "transcribe audio from default source, optionally specify a different source/file, speech-to-text service or locale"),
                 buildCommandUsage(SUBCMD_INTERPRET
-                        + " [--hli <comma,separated,interpreterIds>] [--conversation <conversationId>] [--llm-tools <comma,separated,llmToolIds>] [--location <locationId>] <command>",
+                        + " [--hli <comma,separated,interpreterIds>] [--conversation <conversationId>] [--tools <comma,separated,toolIds>] [--location <locationId>] <command>",
                         "interprets a human language command"),
                 buildCommandUsage(SUBCMD_VOICES, "lists available voices of the TTS services"),
                 buildCommandUsage(SUBCMD_DIALOGS, "lists the running dialog and their audio/voice services"),
                 buildCommandUsage(SUBCMD_DIALOG_REGS,
                         "lists the existing dialog registrations and their selected audio/voice services"),
                 buildCommandUsage(SUBCMD_REGISTER_DIALOG
-                        + " [--source <source>] [--sink <sink>] [--hli <comma,separated,interpreterIds>] [--tts <tts> [--voice <voice>]] [--stt <stt>] [--ks ks [--keyword <ks>]] [--listening-item <listeningItem>] [--location-item <locationItem>] [--dialog-group <dialogGroup>] [--llm-tools <comma,separated,llmToolIds>]",
+                        + " [--source <source>] [--sink <sink>] [--hli <comma,separated,interpreterIds>] [--tts <tts> [--voice <voice>]] [--stt <stt>] [--ks ks [--keyword <ks>]] [--listening-item <listeningItem>] [--location-item <locationItem>] [--dialog-group <dialogGroup>] [--tools <comma,separated,toolIds>]",
                         "register a new dialog processing using the default services or the services identified with provided arguments, it will be persisted and keep running whenever is possible."),
                 buildCommandUsage(SUBCMD_UNREGISTER_DIALOG + " [source]",
                         "unregister the dialog processing for the default audio source or the audio source identified with provided argument, stopping it if started"),
                 buildCommandUsage(SUBCMD_START_DIALOG
-                        + " [--source <source>] [--sink <sink>] [--hli <comma,separated,interpreterIds>] [--tts <tts> [--voice <voice>]] [--stt <stt>] [--ks ks [--keyword <ks>]] [--listening-item <listeningItem>] [--location-item <locationItem>] [--dialog-group <dialogGroup>] [--llm-tools <comma,separated,llmToolIds>]",
+                        + " [--source <source>] [--sink <sink>] [--hli <comma,separated,interpreterIds>] [--tts <tts> [--voice <voice>]] [--stt <stt>] [--ks ks [--keyword <ks>]] [--listening-item <listeningItem>] [--location-item <locationItem>] [--dialog-group <dialogGroup>] [--tools <comma,separated,toolIds>]",
                         "start a new dialog processing using the default services or the services identified with provided arguments"),
                 buildCommandUsage(SUBCMD_STOP_DIALOG + " [<source>]",
                         "stop the dialog processing for the default audio source or the audio source identified with provided argument"),
                 buildCommandUsage(SUBCMD_LISTEN_ANSWER
-                        + " [--source <source>] [--sink <sink>] [--hli <comma,separated,interpreterIds>] [--tts <tts> [--voice <voice>]] [--stt <stt>] [--listening-item <listeningItem>] [--location-item <locationItem>] [--dialog-group <dialogGroup>] [--llm-tools <comma,separated,llmToolIds>]",
+                        + " [--source <source>] [--sink <sink>] [--hli <comma,separated,interpreterIds>] [--tts <tts> [--voice <voice>]] [--stt <stt>] [--listening-item <listeningItem>] [--location-item <locationItem>] [--dialog-group <dialogGroup>] [--tools <comma,separated,toolIds>]",
                         "Execute a simple dialog sequence without keyword spotting using the default services or the services identified with provided arguments"),
                 buildCommandUsage(SUBCMD_INTERPRETERS, "lists the interpreters"),
                 buildCommandUsage(SUBCMD_KEYWORD_SPOTTERS, "lists the keyword spotters"),
                 buildCommandUsage(SUBCMD_STT_SERVICES, "lists the Speech-to-Text services"),
                 buildCommandUsage(SUBCMD_TTS_SERVICES, "lists the Text-to-Speech services"),
-                buildCommandUsage(SUBCMD_LLM_TOOLS, "lists the LLM tools"),
+                buildCommandUsage(SUBCMD_TOOLS, "lists the tools"),
                 buildCommandUsage(SUBCMD_ITEMS + " [--all]",
                         "lists the Items that the voice system has access to, optionally list all Items"),
                 buildCommandUsage(SUBCMD_CONVERSATIONS, "lists all conversations"),
@@ -291,8 +303,8 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
                     listTTSs(console);
                     return;
                 }
-                case SUBCMD_LLM_TOOLS -> {
-                    listLLMTools(console);
+                case SUBCMD_TOOLS, SUBCMD_LLM_TOOLS -> {
+                    listTools(console);
                     return;
                 }
                 case SUBCMD_ITEMS -> {
@@ -343,7 +355,7 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
         @Nullable
         String conversationId = parameters.remove("conversation");
         @Nullable
-        String llmToolIdList = parameters.remove("llm-tools");
+        String toolIdList = removeToolIds(parameters);
         @Nullable
         String locationItem = parameters.remove("location");
 
@@ -360,8 +372,8 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
         var interpretationArgs = new InterpretationArguments( //
                 Objects.requireNonNullElse(hliIdList, ""), //
                 Objects.requireNonNullElse(conversationId, ""), //
-                Objects.requireNonNullElse(llmToolIdList, "*"), //
-                Objects.requireNonNullElse(locationItem, ""), null //
+                Objects.requireNonNullElse(toolIdList, "*"), //
+                Objects.requireNonNullElse(locationItem, ""), null, CONSOLE_CALLER //
         );
         try {
             String result = voiceManager.interpret(msg, interpretationArgs);
@@ -545,15 +557,15 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
         }
     }
 
-    private void listLLMTools(Console console) {
-        Collection<LLMTool> tools = llmToolRegistry.getAll();
+    private void listTools(Console console) {
+        Collection<Tool> tools = toolRegistry.getAll();
         if (!tools.isEmpty()) {
             Locale locale = localeProvider.getLocale();
             tools.stream().sorted(comparing(s -> s.getLabel(locale))).forEach(tool -> {
                 console.println(String.format("  %s (%s)", tool.getLabel(locale), tool.getUID()));
             });
         } else {
-            console.println("No LLM tools found.");
+            console.println("No tools found.");
         }
     }
 
@@ -713,10 +725,16 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
         return parameters;
     }
 
+    private static @Nullable String removeToolIds(Map<String, String> parameters) {
+        String toolIds = parameters.remove(PARAM_TOOLS);
+        String llmToolIds = parameters.remove(PARAM_LLM_TOOLS);
+        return toolIds != null ? toolIds : llmToolIds;
+    }
+
     private DialogContext.Builder parseDialogContext(String[] args) {
         var dialogContextBuilder = voiceManager.getDialogContextBuilder();
         if (args.length < 1) {
-            return dialogContextBuilder.withLLMTools(llmToolRegistry.getAll());
+            return dialogContextBuilder;
         }
         var parameters = parseNamedParameters(args, false);
         String sourceId = parameters.remove("source");
@@ -742,7 +760,7 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
         } catch (IllegalArgumentException e) {
             throw new IllegalStateException(e.getMessage(), e);
         }
-        String llmToolsParam = Objects.requireNonNullElse(parameters.remove("llm-tools"), "*");
+        String toolsParam = Objects.requireNonNullElse(removeToolIds(parameters), ToolSelection.ALL);
         dialogContextBuilder //
                 .withSTT(voiceManager.getSTT(parameters.remove("stt"))) //
                 .withTTS(voiceManager.getTTS(parameters.remove("tts"))) //
@@ -753,7 +771,7 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
                 .withLocationItem(parameters.remove("location-item")) //
                 .withDialogGroup(parameters.remove("dialog-group")) //
                 .withConversation(conversation) //
-                .withLLMTools(llmToolRegistry.getByIds(llmToolsParam)) //
+                .withToolIds(ToolSelection.parse(toolsParam)) //
                 .withKeyword(parameters.remove("keyword"));
         if (!parameters.isEmpty()) {
             throw new IllegalStateException(
@@ -795,8 +813,7 @@ public class VoiceConsoleCommandExtension extends AbstractConsoleCommandExtensio
         if (hliIds != null) {
             dr.hliIds = Arrays.stream(hliIds.split(",")).map(String::trim).toList();
         }
-        String llmToolIds = Objects.requireNonNullElse(parameters.remove("llm-tools"), "*");
-        dr.llmToolIds = Arrays.stream(llmToolIds.split(",")).map(String::trim).toList();
+        dr.llmToolIds = ToolSelection.parse(Objects.requireNonNullElse(removeToolIds(parameters), ToolSelection.ALL));
         if (!parameters.isEmpty()) {
             throw new IllegalStateException(
                     "Argument " + parameters.keySet().stream().findAny().orElse("") + " is not supported");

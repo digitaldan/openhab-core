@@ -84,6 +84,7 @@ Fragment-Host: org.openhab.core.ui
 	org.openhab.core.persistence;version='[5.4.0,5.4.1)',\
 	org.openhab.core.sitemap;version='[5.4.0,5.4.1)',\
 	org.openhab.core.test;version='[5.4.0,5.4.1)',\
+	org.openhab.core.tool;version='[5.4.0,5.4.1)',\
 	org.openhab.core.transform;version='[5.4.0,5.4.1)',\
 	org.openhab.core.ui;version='[5.4.0,5.4.1)',\
 	org.openhab.core.ui.tests;version='[5.4.0,5.4.1)',\

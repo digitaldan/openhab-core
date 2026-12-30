@@ -62,7 +62,7 @@ public class DialogRegistration {
      */
     public @Nullable String conversationId;
     /**
-     * List of LLM tools
+     * List of tool UIDs offered in the dialog, containing {@code *} for all tools the dialog may use, or empty for none
      */
     public List<String> llmToolIds = List.of();
     /**
@@ -89,6 +89,12 @@ public class DialogRegistration {
      * True if an associated dialog is running
      */
     public boolean running = false;
+
+    // Used by Gson, so fields missing in a stored registration keep their defaults
+    @SuppressWarnings("unused")
+    private DialogRegistration() {
+        this("", "");
+    }
 
     public DialogRegistration(String sourceId, String sinkId) {
         this.sourceId = sourceId;

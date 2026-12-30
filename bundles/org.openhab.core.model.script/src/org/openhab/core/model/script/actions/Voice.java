@@ -16,15 +16,19 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.audio.AudioSink;
 import org.openhab.core.audio.AudioSource;
+import org.openhab.core.auth.User;
 import org.openhab.core.library.types.PercentType;
 import org.openhab.core.model.script.engine.action.ActionDoc;
 import org.openhab.core.model.script.engine.action.ParamDoc;
 import org.openhab.core.model.script.internal.engine.action.VoiceActionService;
+import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.dialog.trigger.ks.KSService;
 import org.openhab.core.voice.stt.STTService;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
@@ -202,18 +206,46 @@ public class Voice {
             @ParamDoc(name = "interpreters") @Nullable String interpreters,
             @ParamDoc(name = "conversationId") @Nullable String conversationId,
             @ParamDoc(name = "llm-tools") @Nullable String llmTools) {
+        return interpret(text, interpreters, conversationId, llmTools, null);
+    }
+
+    /**
+     * Interprets the given text with a given Human Language Interpreter, as a given user.
+     *
+     * In case of interpretation error, the error message is played using the default audio sink.
+     *
+     * @param text The text to interpret
+     * @param interpreters Comma separated list of human language text interpreters to use
+     * @param conversationId The id of the conversation to use
+     * @param llmTools Comma separated list of LLM tools to use
+     * @param user The name of the user whose access is used, or null for no user
+     */
+    @ActionDoc(text = "interprets a given text by given human language interpreter(s), as a given user", returns = "human language response")
+    public static String interpret(@ParamDoc(name = "text") Object text,
+            @ParamDoc(name = "interpreters") @Nullable String interpreters,
+            @ParamDoc(name = "conversationId") @Nullable String conversationId,
+            @ParamDoc(name = "llm-tools") @Nullable String llmTools, @ParamDoc(name = "user") @Nullable String user) {
         String response;
         try {
             response = VoiceActionService.voiceManager.interpret(text.toString(),
                     new InterpretationArguments(Objects.requireNonNullElse(interpreters, ""),
                             Objects.requireNonNullElse(conversationId, ""), Objects.requireNonNullElse(llmTools, "*"),
-                            null, null));
+                            null, null, caller(user)));
         } catch (InterpretationException e) {
             String message = Objects.requireNonNullElse(e.getMessage(), "");
             say(message);
             response = message;
         }
         return response;
+    }
+
+    private static ToolCaller caller(@Nullable String username) {
+        if (username == null) {
+            return ToolCaller.anonymous(ToolSource.MODEL, null);
+        }
+        User user = VoiceActionService.userRegistry.get(username);
+        return new ToolCaller(ToolSource.MODEL, username,
+                user != null && user.getRoles() != null ? user.getRoles() : Set.of(), null);
     }
 
     /**

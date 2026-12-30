@@ -19,6 +19,7 @@ import static org.mockito.Mockito.*;
 import java.io.IOException;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -61,6 +62,7 @@ import org.openhab.core.voice.internal.VoiceManagerConfiguration;
 import org.openhab.core.voice.internal.VoiceServiceResolver;
 import org.openhab.core.voice.internal.text.InterpretationService;
 import org.openhab.core.voice.internal.tts.SpeechSynthesizer;
+import org.openhab.core.voice.security.AudioSourceUsers;
 import org.openhab.core.voice.stt.STTException;
 import org.openhab.core.voice.stt.STTListener;
 import org.openhab.core.voice.stt.STTService;
@@ -70,12 +72,14 @@ import org.openhab.core.voice.stt.SpeechRecognitionEvent;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.HumanLanguageInterpreterRegistry;
 import org.openhab.core.voice.text.InterpretationException;
+import org.openhab.core.voice.text.InterpreterReply;
+import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationManager;
-import org.openhab.core.voice.text.interpreter.llm.LLMTool;
-import org.openhab.core.voice.text.interpreter.llm.LLMToolRegistry;
 import org.openhab.core.voice.tts.TTSService;
 import org.openhab.core.voice.tts.TTSServiceRegistry;
 import org.openhab.core.voice.tts.Voice;
+
+import com.google.gson.Gson;
 
 /**
  * Unit tests for {@link DialogManagerImpl}.
@@ -89,7 +93,6 @@ public class DialogManagerImplTest {
     private final AudioManager audioManager = mock(AudioManager.class);
     private final EventPublisher eventPublisher = mock(EventPublisher.class);
     private final StorageService storageService = mock(StorageService.class);
-    private final LLMToolRegistry llmToolRegistry = mock(LLMToolRegistry.class);
     private final TTSServiceRegistry ttsRegistry = mock(TTSServiceRegistry.class);
     private final STTServiceRegistry sttRegistry = mock(STTServiceRegistry.class);
     private final KSServiceRegistry ksRegistry = mock(KSServiceRegistry.class);
@@ -109,7 +112,9 @@ public class DialogManagerImplTest {
     private @NonNullByDefault({}) DialogManagerImpl dialogManager;
 
     @BeforeEach
-    public void setUp() {
+    public void setUp() throws InterpretationException {
+        when(interpretationService.interpret(any(), any(), any(), any(), any(), any(), any(), any(), anyBoolean()))
+                .thenReturn(InterpreterReply.answer("answer"));
         when(localeProvider.getLocale()).thenReturn(Locale.ENGLISH);
         when(voiceServiceResolver.getConfiguration())
                 .thenReturn(new VoiceManagerConfiguration(mock(ConfigDescriptionRegistry.class)));
@@ -118,9 +123,9 @@ public class DialogManagerImplTest {
         ksHandles.clear();
         sttHandles.clear();
 
-        dialogManager = new DialogManagerImpl(localeProvider, audioManager, eventPublisher, storageService,
-                llmToolRegistry, ttsRegistry, sttRegistry, ksRegistry, hliRegistry, audioSinkRegistry,
-                audioSourceRegistry, conversationManager, interpretationService, speechSynthesizer, i18nProvider,
+        dialogManager = new DialogManagerImpl(localeProvider, audioManager, eventPublisher, storageService, ttsRegistry,
+                sttRegistry, ksRegistry, hliRegistry, audioSinkRegistry, audioSourceRegistry, conversationManager,
+                interpretationService, mock(AudioSourceUsers.class), speechSynthesizer, i18nProvider,
                 voiceServiceResolver);
     }
 
@@ -682,6 +687,43 @@ public class DialogManagerImplTest {
     }
 
     @Test
+    public void registrationStoredWithoutToolsStartsWithNone() throws AudioException, STTException, KSException {
+        DialogRegistration stored = Objects.requireNonNull(
+                new Gson().fromJson("{\"sourceId\":\"mic\",\"sinkId\":\"speaker\"}", DialogRegistration.class));
+        assertEquals(List.of(), stored.hliIds);
+        storage.put("mic", stored);
+        provideServicesOf(createValidContext("mic", "speaker"));
+
+        dialogManager.buildDialogRegistrations();
+
+        assertEquals(List.of(List.of()),
+                dialogManager.getDialogsContexts().stream().map(DialogContext::toolIds).toList());
+    }
+
+    @Test
+    public void registrationThatFailsDoesNotStopTheOthers() throws AudioException, STTException, KSException {
+        storage.put("broken", new DialogRegistration("broken", "speaker"));
+        storage.put("mic", new DialogRegistration("mic", "speaker"));
+        provideServicesOf(createValidContext("mic", "speaker"));
+        when(audioManager.getSource("broken")).thenThrow(new NullPointerException("broken source"));
+
+        dialogManager.buildDialogRegistrations();
+
+        assertEquals(List.of("mic"),
+                dialogManager.getDialogsContexts().stream().map(context -> context.source().getId()).toList());
+    }
+
+    private void provideServicesOf(DialogContext context) {
+        when(conversationManager.getConversation("")).thenReturn(new Conversation(""));
+        when(audioManager.getSource(context.source().getId())).thenReturn(context.source());
+        when(audioManager.getSink(context.sink().getId())).thenReturn(context.sink());
+        when(voiceServiceResolver.getKS(any())).thenReturn((KSService) context.dt());
+        when(voiceServiceResolver.getSTT(any())).thenReturn(context.stt());
+        when(voiceServiceResolver.getTTS((String) any())).thenReturn(context.tts());
+        when(voiceServiceResolver.getDefaultHLIs()).thenReturn(context.hlis());
+    }
+
+    @Test
     public void getDialogRegistrationsMarksRunningStateCorrectly() throws AudioException, STTException, KSException {
         DialogRegistration reg1 = new DialogRegistration("source-1", "sink-1");
         DialogRegistration reg2 = new DialogRegistration("source-2", "sink-2");
@@ -749,8 +791,6 @@ public class DialogManagerImplTest {
                 .forClass(RegistryChangeListener.class);
         ArgumentCaptor<RegistryChangeListener<HumanLanguageInterpreter>> hliCaptor = ArgumentCaptor
                 .forClass(RegistryChangeListener.class);
-        ArgumentCaptor<RegistryChangeListener<LLMTool>> llmCaptor = ArgumentCaptor
-                .forClass(RegistryChangeListener.class);
 
         dialogManager.activate(Map.of());
 
@@ -758,7 +798,6 @@ public class DialogManagerImplTest {
         verify(sttRegistry).addRegistryChangeListener(sttCaptor.capture());
         verify(ksRegistry).addRegistryChangeListener(ksCaptor.capture());
         verify(hliRegistry).addRegistryChangeListener(hliCaptor.capture());
-        verify(llmToolRegistry).addRegistryChangeListener(llmCaptor.capture());
         verify(audioSinkRegistry).addRegistryChangeListener(any());
         verify(audioSourceRegistry).addRegistryChangeListener(any());
 
@@ -801,18 +840,6 @@ public class DialogManagerImplTest {
         assertEquals(0, dialogManager.getDialogsContexts().size());
         verify(getKSHandle("source-4")).abort();
         verify(getSourceStream("source-4")).close();
-
-        // Test LLMTool removal
-        LLMTool tool = mock(LLMTool.class);
-        when(tool.getUID()).thenReturn("tool-1");
-        DialogContext context5 = createValidContextBuilder("source-5", "sink-5").withLLMTools(Set.of(tool)).build();
-        dialogManager.startDialog(context5);
-        assertEquals(1, dialogManager.getDialogsContexts().size());
-
-        llmCaptor.getValue().removed(tool);
-        assertEquals(0, dialogManager.getDialogsContexts().size());
-        verify(getKSHandle("source-5")).abort();
-        verify(getSourceStream("source-5")).close();
     }
 
     @Test
@@ -863,11 +890,12 @@ public class DialogManagerImplTest {
             throws AudioException, STTException, KSException, InterpretationException, InterruptedException {
         CountDownLatch enterInterpretLatch = new CountDownLatch(1);
         CountDownLatch finishInterpretLatch = new CountDownLatch(1);
-        when(interpretationService.interpret(any(), any(), any(), any(), any(), any(), any())).thenAnswer(inv -> {
-            enterInterpretLatch.countDown();
-            assertTrue(finishInterpretLatch.await(5, TimeUnit.SECONDS));
-            return "ok";
-        });
+        when(interpretationService.interpret(any(), any(), any(), any(), any(), any(), any(), any(), anyBoolean()))
+                .thenAnswer(inv -> {
+                    enterInterpretLatch.countDown();
+                    assertTrue(finishInterpretLatch.await(5, TimeUnit.SECONDS));
+                    return InterpreterReply.answer("ok");
+                });
 
         DialogContext context = createValidContext("source-interpret", "sink-interpret");
         ArgumentCaptor<STTListener> sttListenerCaptor = ArgumentCaptor.forClass(STTListener.class);
@@ -1027,7 +1055,7 @@ public class DialogManagerImplTest {
     }
 
     private static class InMemoryStorage<T> implements Storage<T> {
-        private final Map<String, T> map = new HashMap<>();
+        private final Map<String, T> map = new LinkedHashMap<>();
 
         @Override
         @SuppressWarnings("null")

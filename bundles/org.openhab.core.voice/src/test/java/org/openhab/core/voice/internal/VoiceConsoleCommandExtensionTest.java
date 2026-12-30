@@ -12,34 +12,45 @@
  */
 package org.openhab.core.voice.internal;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.openhab.core.audio.AudioManager;
+import org.openhab.core.auth.Role;
 import org.openhab.core.events.EventPublisher;
 import org.openhab.core.i18n.LocaleProvider;
 import org.openhab.core.io.console.Console;
 import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.storage.Storage;
 import org.openhab.core.storage.StorageService;
+import org.openhab.core.tool.Tool;
+import org.openhab.core.tool.ToolCaller;
+import org.openhab.core.tool.ToolRegistry;
+import org.openhab.core.tool.ToolSource;
 import org.openhab.core.voice.VoiceManager;
+import org.openhab.core.voice.dialog.DialogRegistration;
 import org.openhab.core.voice.internal.text.conversation.ConversationManagerImpl;
 import org.openhab.core.voice.internal.text.conversation.PersistedConversationDTO;
 import org.openhab.core.voice.internal.text.conversation.PersistedMessageDTO;
 import org.openhab.core.voice.security.ItemPermissionResolver;
+import org.openhab.core.voice.text.InterpretationArguments;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationRole;
 import org.openhab.core.voice.text.conversation.events.ConversationRemovedEvent;
-import org.openhab.core.voice.text.interpreter.llm.LLMToolRegistry;
 
 /**
  * Tests for the conversation commands of {@link VoiceConsoleCommandExtension}.
@@ -53,6 +64,9 @@ public class VoiceConsoleCommandExtensionTest {
     @SuppressWarnings("unchecked")
     private final Storage<PersistedConversationDTO> storageMock = mock(Storage.class);
     private final Console consoleMock = mock(Console.class);
+    private final VoiceManager voiceManagerMock = mock(VoiceManager.class);
+    private final ToolRegistry toolRegistryMock = mock(ToolRegistry.class);
+    private final LocaleProvider localeProviderMock = mock(LocaleProvider.class);
 
     private @NonNullByDefault({}) VoiceConsoleCommandExtension extension;
 
@@ -61,9 +75,50 @@ public class VoiceConsoleCommandExtensionTest {
         doReturn(storageMock).when(storageServiceMock).getStorage(eq(Conversation.class.getName()), any());
         ConversationManagerImpl conversationManager = new ConversationManagerImpl(storageServiceMock,
                 eventPublisherMock, Map.of());
-        extension = new VoiceConsoleCommandExtension(conversationManager, mock(VoiceManager.class),
-                mock(AudioManager.class), mock(LocaleProvider.class), mock(ItemRegistry.class),
-                mock(LLMToolRegistry.class), mock(ItemPermissionResolver.class));
+        when(localeProviderMock.getLocale()).thenReturn(Locale.ENGLISH);
+        extension = new VoiceConsoleCommandExtension(conversationManager, voiceManagerMock, mock(AudioManager.class),
+                localeProviderMock, mock(ItemRegistry.class), toolRegistryMock, mock(ItemPermissionResolver.class));
+    }
+
+    @Test
+    public void oldToolsCommandListsTheTools() {
+        Tool tool = mock(Tool.class);
+        when(tool.getUID()).thenReturn("item-command");
+        when(tool.getLabel(Locale.ENGLISH)).thenReturn("Send Command");
+        when(toolRegistryMock.getAll()).thenReturn(List.of(tool));
+
+        extension.execute(new String[] { "llmtools" }, consoleMock);
+
+        verify(consoleMock).println("  Send Command (item-command)");
+    }
+
+    @Test
+    public void oldToolsOptionSelectsToolsForInterpret() throws Exception {
+        extension.execute(new String[] { "interpret", "--llm-tools", "a,b", "turn", "on" }, consoleMock);
+
+        ArgumentCaptor<InterpretationArguments> captor = ArgumentCaptor.forClass(InterpretationArguments.class);
+        verify(voiceManagerMock).interpret(eq("turn on"), captor.capture());
+        assertEquals("a,b", captor.getValue().toolIdList());
+    }
+
+    @Test
+    public void interpretRunsAsAdministrator() throws Exception {
+        extension.execute(new String[] { "interpret", "turn", "on" }, consoleMock);
+
+        ArgumentCaptor<InterpretationArguments> captor = ArgumentCaptor.forClass(InterpretationArguments.class);
+        verify(voiceManagerMock).interpret(eq("turn on"), captor.capture());
+        assertEquals(new ToolCaller(ToolSource.MODEL, null, Set.of(Role.ADMIN), "console"), captor.getValue().caller());
+    }
+
+    @Test
+    public void oldToolsOptionSelectsToolsForRegisterDialog() {
+        extension.execute(
+                new String[] { "registerdialog", "--source", "mic", "--sink", "speaker", "--llm-tools", "a,b" },
+                consoleMock);
+
+        ArgumentCaptor<DialogRegistration> captor = ArgumentCaptor.forClass(DialogRegistration.class);
+        verify(voiceManagerMock).registerDialog(captor.capture());
+        assertEquals(List.of("a", "b"), captor.getValue().llmToolIds);
     }
 
     @ParameterizedTest

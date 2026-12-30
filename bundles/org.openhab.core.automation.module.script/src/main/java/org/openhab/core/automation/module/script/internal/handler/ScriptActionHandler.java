@@ -24,6 +24,7 @@ import javax.script.ScriptException;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.automation.Action;
+import org.openhab.core.automation.handler.ActionFailedException;
 import org.openhab.core.automation.handler.ActionHandler;
 import org.openhab.core.automation.module.script.LockableScriptEngine;
 import org.openhab.core.automation.module.script.ScriptEngineManager;
@@ -104,7 +105,8 @@ public class ScriptActionHandler extends AbstractScriptModuleHandler<Action> imp
                                 "Failed to acquire lock within {} seconds for script module '{}' of rule with UID '{}'",
                                 TimeUnit.MILLISECONDS.toSeconds(timeout), module.getId(), ruleUID);
                     }
-                    return resultMap;
+                    throw new ActionFailedException(
+                            "Failed to acquire lock for script module '" + module.getId() + "'");
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -112,14 +114,19 @@ public class ScriptActionHandler extends AbstractScriptModuleHandler<Action> imp
             }
             try {
                 setExecutionContext(scriptEngine, context);
-                Object result = eval(scriptEngine);
-                resultMap.put("result", result);
-                resetExecutionContext(scriptEngine, context);
+                resultMap.put("result", evalOrThrow(scriptEngine));
+            } catch (ScriptException e) {
+                throw new ActionFailedException(String.valueOf(e.getMessage()), e);
             } finally {
+                resetExecutionContext(scriptEngine, context);
                 if (lock != null) {
                     lock.unlock();
                 }
             }
+        } else {
+            logger.warn("No script engine available for script module '{}' of rule with UID '{}'", module.getId(),
+                    ruleUID);
+            throw new ActionFailedException("No script engine for script module '" + module.getId() + "'");
         }
 
         return resultMap;

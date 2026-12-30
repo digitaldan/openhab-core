@@ -145,10 +145,18 @@ public final class DeviceCodeResponseDTO implements Serializable, Cloneable {
                 verificationUriComplete);
     }
 
+    /**
+     * Describes the response for the log. The device code, the user code and the complete verification URI, which
+     * holds the user code, are left out. It only tells whether they are set.
+     */
     @Override
     public String toString() {
-        return "DeviceCodeResponseDTO [deviceCode=" + deviceCode + ", expiresIn=" + expiresIn + ", interval=" + interval
-                + ", userCode=" + userCode + ", verificationUri=" + verificationUri + ", verificationUriComplete="
-                + verificationUriComplete + ", createdOn=" + createdOn + "]";
+        return "DeviceCodeResponseDTO [deviceCode=" + hidden(deviceCode) + ", expiresIn=" + expiresIn + ", interval="
+                + interval + ", userCode=" + hidden(userCode) + ", verificationUri=" + verificationUri
+                + ", verificationUriComplete=" + hidden(verificationUriComplete) + ", createdOn=" + createdOn + "]";
+    }
+
+    private static String hidden(String secret) {
+        return secret == null ? "null" : "<hidden>";
     }
 }

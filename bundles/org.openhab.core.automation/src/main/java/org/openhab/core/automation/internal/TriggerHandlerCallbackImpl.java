@@ -13,11 +13,16 @@
 package org.openhab.core.automation.internal;
 
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.openhab.core.automation.RuleRunResult;
 import org.openhab.core.automation.RuleStatus;
 import org.openhab.core.automation.RuleStatusInfo;
 import org.openhab.core.automation.Trigger;
@@ -44,6 +49,8 @@ public class TriggerHandlerCallbackImpl implements TriggerHandlerCallback {
 
     private @Nullable Future<?> future;
 
+    private final Map<CompletableFuture<?>, Runnable> queuedRuns = new ConcurrentHashMap<>();
+
     protected TriggerHandlerCallbackImpl(RuleEngineImpl re, String ruleUID) {
         this.re = re;
         this.ruleUID = ruleUID;
@@ -61,6 +68,34 @@ public class TriggerHandlerCallbackImpl implements TriggerHandlerCallback {
     public boolean isRunning() {
         Future<?> future = this.future;
         return future == null || !future.isDone();
+    }
+
+    /**
+     * Runs {@code task} on the executor of the rule and completes {@code run} with its result. The task is skipped if
+     * {@code run} is already done when the task would start. {@code dropped} ends {@code run} when this callback is
+     * disposed before the task starts.
+     *
+     * @throws RejectedExecutionException if this callback is disposed
+     */
+    <T> void submitRun(CompletableFuture<T> run, Callable<T> task, Runnable dropped) {
+        // Callers never see the future of the task. Cancelling it on the shared rules thread pool would let the next
+        // run of the rule start before this one ends.
+        queuedRuns.put(run, dropped);
+        try {
+            executor.execute(() -> {
+                if (queuedRuns.remove(run) == null || run.isDone()) {
+                    return;
+                }
+                try {
+                    run.complete(task.call());
+                } catch (Throwable t) {
+                    run.completeExceptionally(t);
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            queuedRuns.remove(run);
+            throw e;
+        }
     }
 
     class TriggerData implements Runnable {
@@ -89,7 +124,19 @@ public class TriggerHandlerCallbackImpl implements TriggerHandlerCallback {
 
     public void dispose() {
         synchronized (this) {
-            executor.shutdownNow();
+            for (Runnable dropped : executor.shutdownNow()) {
+                // Otherwise callers would wait forever for a run that never starts
+                if (dropped instanceof Future<?> run) {
+                    run.cancel(false);
+                }
+            }
+        }
+        // The executor drops queued tasks without ending their runs
+        for (CompletableFuture<?> run : queuedRuns.keySet()) {
+            Runnable dropped = queuedRuns.remove(run);
+            if (dropped != null) {
+                dropped.run();
+            }
         }
     }
 
@@ -132,6 +179,12 @@ public class TriggerHandlerCallbackImpl implements TriggerHandlerCallback {
     public Future<Map<String, @Nullable Object>> runAsync(String ruleUID, boolean considerConditions,
             @Nullable Map<String, @Nullable Object> context) {
         return re.runAsync(ruleUID, considerConditions, context);
+    }
+
+    @Override
+    public Future<RuleRunResult> runAsyncWithResult(String ruleUID, boolean considerConditions,
+            @Nullable Map<String, @Nullable Object> context) {
+        return re.runAsyncWithResult(ruleUID, considerConditions, context);
     }
 
     @Override

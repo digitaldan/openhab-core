@@ -13,6 +13,7 @@
 package org.openhab.core.auth.client.oauth2;
 
 import java.io.IOException;
+import java.util.Map;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -110,6 +111,29 @@ public interface OAuthClientService extends AutoCloseable {
      */
     String getAuthorizationUrl(@Nullable String redirectURI, @Nullable String scope, @Nullable String state)
             throws OAuthException;
+
+    /**
+     * Creates an authorization URL like {@link #getAuthorizationUrl(String, String, String)}, but with Proof Key for
+     * Code Exchange (PKCE) using the S256 method, and with further query parameters, such as the resource indicator of
+     * RFC 8707.
+     * <p>
+     * The service keeps the code verifier in memory and sends it with the next
+     * {@link #getAccessTokenResponseByAuthorizationCode(String, String)} call. A new authorization URL replaces the
+     * code verifier, so only the authorization code of the last URL can be exchanged.
+     *
+     * @see <a href="https://datatracker.ietf.org/doc/html/rfc7636">Proof Key for Code Exchange - rfc7636</a>
+     * @param redirectURI the URI that the oauth provider redirects the user-agent to, as in
+     *            {@link #getAuthorizationUrl(String, String, String)}
+     * @param scope Specific scopes, if null the service specified scopes will be used
+     * @param state the state to add as query parameter, or null to add a random UUID
+     * @param extraParameters further query parameters, which must not repeat a parameter that this method adds
+     * @return the authorization URL
+     * @throws OAuthException if authorizationUrl or clientId were not previously provided (null)
+     * @throws IllegalArgumentException if an extra parameter repeats a parameter that this method adds
+     * @since 5.4.0
+     */
+    String getAuthorizationUrlWithPkce(@Nullable String redirectURI, @Nullable String scope, @Nullable String state,
+            Map<String, String> extraParameters) throws OAuthException;
 
     /**
      * Use case 1 Part (C). Part (B) is not in this client. Part (B) is about

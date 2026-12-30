@@ -42,7 +42,6 @@ import org.openhab.core.voice.dialog.trigger.ks.KSService;
 import org.openhab.core.voice.dialog.trigger.ks.KSServiceHandle;
 import org.openhab.core.voice.stt.STTService;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
-import org.openhab.core.voice.text.interpreter.llm.LLMToolRegistry;
 import org.openhab.core.voice.tts.TTSService;
 
 /**
@@ -65,7 +64,7 @@ public class AudioDialogProviderImplTest {
         when(voiceManager.getDialogContextBuilder()).thenAnswer(
                 invocation -> new DialogContext.Builder("keyword", Locale.ENGLISH).withSTT(mock(STTService.class))
                         .withTTS(mock(TTSService.class)).withHLI(mock(HumanLanguageInterpreter.class)));
-        provider = new AudioDialogProviderImpl(voiceManager, mock(LLMToolRegistry.class));
+        provider = new AudioDialogProviderImpl(voiceManager);
     }
 
     @Test
