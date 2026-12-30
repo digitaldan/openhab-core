@@ -15,6 +15,7 @@ package org.openhab.core.voice.security;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.items.Item;
+import org.openhab.core.tool.ToolCaller;
 
 /**
  * Defines a utility service to resolve the permission for an item for Human Language Interpreters.
@@ -33,7 +34,12 @@ import org.openhab.core.items.Item;
  * <li>Group members: As a command sent to a group is forwarded to all of its members, a group that would be
  * {@link ItemPermission#READ_WRITE} according to the rules above is only {@link ItemPermission#READ_ONLY} if any of its
  * (nested) members is not {@link ItemPermission#READ_WRITE}.</li>
+ * <li>Groups with a function: As the state of such a group is calculated from the states of its members, the group is
+ * {@link ItemPermission#NO_ACCESS} if any of its (nested) members is. This does not change what its members
+ * inherit.</li>
  * </ul>
+ * An administrator also chooses who may use Items at all, and who may use all of them whatever these rules say, see
+ * {@link #getPermission(Item, ToolCaller)}.
  *
  * @author Florian Hotze - Initial contribution
  */
@@ -68,6 +74,45 @@ public interface ItemPermissionResolver {
      * @return the item permission
      */
     ItemPermission getPermission(Item item);
+
+    /**
+     * Returns the {@link ItemPermission} for an item and a caller. A caller who may not use the group
+     * {@link org.openhab.core.tool.ToolGroupRegistry#ITEMS} has no access to any item. A caller who may also use the
+     * group {@link org.openhab.core.tool.ToolGroupRegistry#UNSHARED_ITEMS} can read and command all items. For everyone
+     * else, it is the permission of the item.
+     *
+     * @param item the item to check
+     * @param caller the caller
+     * @return the item permission
+     * @since 5.4.0
+     */
+    default ItemPermission getPermission(Item item, ToolCaller caller) {
+        return getPermission(item);
+    }
+
+    /**
+     * Returns whether an item is accessible for a caller, see {@link #getPermission(Item, ToolCaller)}.
+     *
+     * @param item the item to check
+     * @param caller the caller
+     * @return true if the item is accessible, false otherwise
+     * @since 5.4.0
+     */
+    default boolean isAccessible(Item item, ToolCaller caller) {
+        return getPermission(item, caller) != ItemPermission.NO_ACCESS;
+    }
+
+    /**
+     * Returns whether a caller may use items at all, i.e. the group
+     * {@link org.openhab.core.tool.ToolGroupRegistry#ITEMS}.
+     *
+     * @param caller the caller
+     * @return true if the caller may use items, false if no item is accessible for the caller
+     * @since 5.4.0
+     */
+    default boolean canUseItems(ToolCaller caller) {
+        return true;
+    }
 
     /**
      * Returns whether an item is accessible for {@link org.openhab.core.voice.text.HumanLanguageInterpreter}s.
